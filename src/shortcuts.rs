@@ -33,7 +33,7 @@ pub fn display_name(path: &Path, directory: bool) -> String {
 }
 
 impl Shortcuts {
-    pub fn discover() -> Self {
+    pub fn discover(excluded: &[PathBuf]) -> Self {
         let mut shortcuts = Self::default();
         for (id, recurse) in [
             (CSIDL_DESKTOPDIRECTORY, false),
@@ -55,15 +55,19 @@ impl Shortcuts {
                 shortcuts.collect(
                     PathBuf::from(String::from_utf16_lossy(&buffer[..n])),
                     recurse,
+                    excluded,
                 );
             }
         }
         shortcuts
     }
 
-    fn collect(&mut self, root: PathBuf, recurse: bool) {
+    fn collect(&mut self, root: PathBuf, recurse: bool, excluded: &[PathBuf]) {
         let mut stack = vec![root];
         while let Some(dir) = stack.pop() {
+            if crate::locations::hidden(&dir, excluded) {
+                continue;
+            }
             let Ok(entries) = fs::read_dir(dir) else {
                 continue;
             };
@@ -140,7 +144,7 @@ mod tests {
         let link = dir.path().join("Path Finder.url");
         std::fs::write(&link, b"").unwrap();
         let mut shortcuts = Shortcuts::default();
-        shortcuts.collect(dir.path().to_path_buf(), false);
+        shortcuts.collect(dir.path().to_path_buf(), false, &[]);
         let folder = (PathBuf::from(r"C:\Path"), true);
         let mut hits = vec![folder.clone(), (link.clone(), false)];
         shortcuts.prioritize("path", &mut hits);

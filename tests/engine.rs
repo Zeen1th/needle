@@ -73,6 +73,63 @@ impl Drop for Client {
 }
 
 #[test]
+fn excluded_folders_stay_out_of_live_updates_and_refreshes() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let excluded = root.join("Temp");
+    let keep = root.join("Templates");
+    let home = temp.path().join("index");
+    fs::create_dir_all(&excluded).unwrap();
+    fs::create_dir_all(&keep).unwrap();
+    fs::write(excluded.join("initial.txt"), "").unwrap();
+    let expected = keep.join("initial.txt");
+    fs::write(&expected, "").unwrap();
+    let result = needle(&home)
+        .arg("index")
+        .arg(&root)
+        .arg("--exclude")
+        .arg(root.join("TEMP"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    {
+        let mut live = Client::new(&home, "--live");
+        live.wait_for("initial", &[&expected]);
+        fs::write(excluded.join("secret.md"), "").unwrap();
+        fs::create_dir(excluded.join("secret-folder")).unwrap();
+        let visible = keep.join("visible.md");
+        fs::write(&visible, "").unwrap();
+        live.wait_for("visible", &[&visible]);
+        live.wait_for("secret", &[]);
+    }
+    assert!(
+        needle(&home)
+            .arg("refresh")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let current = fs::read_to_string(home.join("CURRENT")).unwrap();
+    let bad = needle(&home)
+        .arg("index")
+        .arg(&root)
+        .arg("--exclude")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(!bad.status.success());
+    assert_eq!(fs::read_to_string(home.join("CURRENT")).unwrap(), current);
+    let mut base = Client::new(&home, "--count");
+    base.wait_for("secret", &[]);
+    base.wait_for("initial", &[&expected]);
+}
+
+#[test]
 fn text_filters_duplicates_and_reload() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("alpha");

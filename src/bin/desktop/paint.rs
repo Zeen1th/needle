@@ -256,7 +256,7 @@ impl Canvas {
         if view.input.is_empty() {
             self.text(
                 [W - 199, 0, W - 61, HEADER],
-                view.binding.unwrap_or("Tray only"),
+                view.binding.as_deref().unwrap_or("Set shortcut"),
                 0,
                 MUTED,
                 DT_RIGHT,

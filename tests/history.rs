@@ -150,6 +150,20 @@ fn bounded_history_drops_old_launches_without_evicting_favorites() {
 }
 
 #[test]
+fn excluded_items_cannot_return_through_history_or_stars() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut history = History::load(dir.path()).unwrap();
+    let hit = file(dir.path(), "Personal.txt");
+    history.toggle(&hit);
+    history.record("personal", &hit);
+    for term in ["", "recent:", "fav:", "personal"] {
+        let hits = history.results_excluding(term, &[dir.path().to_path_buf()], Vec::new);
+        assert!(hits.is_empty(), "{term}");
+    }
+    assert!(history.is_favorite(&hit));
+}
+
+#[test]
 fn unreadable_data_is_not_overwritten() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("history.json");

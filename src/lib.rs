@@ -3,6 +3,8 @@ pub mod filters;
 pub mod history;
 pub mod index;
 pub mod live;
+pub mod locations;
+use locations::Locations;
 pub mod search;
 pub mod shortcuts;
 
@@ -23,7 +25,8 @@ pub fn data_dir() -> Result<PathBuf> {
     )
 }
 
-fn rebuild(home: &Path, roots: &[PathBuf]) -> Result<()> {
+fn rebuild(home: &Path, locations: &Locations) -> Result<()> {
+    locations.validate()?;
     let started = Instant::now();
     fs::create_dir_all(home)?;
     let _lock = lock(home)?;
@@ -32,11 +35,11 @@ fn rebuild(home: &Path, roots: &[PathBuf]) -> Result<()> {
         .as_nanos();
     let dest = home.join(format!("gen-{stamp}"));
     fs::create_dir(&dest)?;
-    let mut live = live::Live::start(roots, home, &dest);
-    crawl::spool(roots, &dest)?;
+    let mut live = live::Live::start(locations, home, &dest)?;
+    crawl::spool(locations, &dest)?;
     live.poll();
     live.save()?;
-    index::build(home, &dest)?;
+    index::build(home, &dest, &locations.excluded)?;
     live.poll();
     live.save()?;
     eprintln!("Ready in {:.1}s", started.elapsed().as_secs_f64());
@@ -57,8 +60,10 @@ fn serve(home: &Path, count_all: bool, watch: bool, interactive: bool) -> Result
     use std::io::{self, BufRead, Write};
     let dest = index::current(home)?;
     let db = index::Index::open_dir(&dest)?;
-    let roots = db.roots();
-    let mut changes = watch.then(|| live::Live::start(&roots, home, &dest));
+    let roots = Locations::read(&db)?;
+    let mut changes = watch
+        .then(|| live::Live::start(&roots, home, &dest))
+        .transpose()?;
     let mut out = io::stdout().lock();
     if interactive {
         writeln!(out, "\n  Needle    {} indexed items", db.info["entries"])?;
@@ -128,7 +133,7 @@ pub fn cli() -> Result<()> {
             println!(
                 r#"Needle {}  ·  Windows filename search
 
-  needle index ROOT...          Build or replace the index for non-overlapping folders
+  needle index ROOT... [--exclude FOLDER]   Build or replace the index
   needle refresh                Rebuild the current roots
   needle stats                  Print index metadata and roots as JSON
   needle interactive            Watch for changes and search until :q or EOF
@@ -171,17 +176,10 @@ Start Needle Search.exe for favorites, recents and Ctrl+Shift+Space."#,
             }
             Ok(())
         }
-        Some("index") => rebuild(&home, &crawl::roots(&args[1..])?),
+        Some("index") => rebuild(&home, &Locations::parse(&args[1..])?),
         Some("refresh") => {
-            let db = index::Index::open_dir(&index::current(&home)?)?;
-            let roots = db.info["roots"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|r| r["root"].as_str().unwrap().to_string())
-                .collect::<Vec<_>>();
-            drop(db);
-            rebuild(&home, &crawl::roots(&roots)?)
+            let locations = Locations::read(&index::Index::open_dir(&index::current(&home)?)?)?;
+            rebuild(&home, &locations)
         }
         Some("stats") => {
             ensure!(args.len() == 1, "usage: needle stats");

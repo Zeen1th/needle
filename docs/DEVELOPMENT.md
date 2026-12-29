@@ -8,11 +8,12 @@ Use Windows x64, stable Rust with the MSVC toolchain, Visual Studio C++ build to
 git clone https://github.com/Zeen1th/needle.git
 Set-Location needle
 .\tools\Build.ps1
-.\dist\needle.exe index "$HOME"
 & '.\dist\Needle Search.exe'
 ```
 
-The build script places `needle.exe` and `Needle Search.exe` in `dist`. Quit the tray app before overwriting it. The release profile strips debug information. The project uses a committed Cargo lockfile.
+The build uses `build.rs` and the Windows SDK resource compiler for the setup dialog, version metadata and application icon. The committed multi-resolution icon can be regenerated with `tools/Make-Icon.ps1`.
+
+The build script places `needle.exe` and `Needle Search.exe` in `dist`. Choose **… → Quit Needle** before overwriting it. The release profile strips debug information. The project uses a committed Cargo lockfile.
 
 ## Tests
 
@@ -22,7 +23,7 @@ cargo test --release --locked
 cargo clippy --all-targets --locked -- -D warnings
 ```
 
-The default suite covers the index, live changes, filtering, ranking, favorites, persistence, mouse selection, completion and rendering. The two hidden desktop tests are separate because they need the session's single launcher instance and a free shortcut. Quit the tray app first.
+The default suite covers the index, live changes, filtering, ranking, favorites, persistence, mouse selection, completion and rendering. The two hidden desktop tests are separate because they need the session's single launcher instance and a free shortcut. Quit Needle first.
 
 ```powershell
 .\tools\Test-Desktop.ps1 -MeasureIdle
@@ -40,7 +41,7 @@ cargo test --release --locked --test personal_desktop opens_a_test_stub -- --ign
 2. [The index builder](../src/index.rs) sorts bounded batches of lowercase names, then merges them. A sorted, NUL-delimited name stream holds each distinct name once. Separate tables associate names with occurrences, original spelling and parents. Offsets are little-endian 32-bit values. Each generation supports less than 4 GiB of raw row records.
 3. [The query engine](../src/search.rs) parses quoted phrases, words, paths and [extension groups](../src/filters.rs). Binary lookup identifies executable stems, exact names and prefixes. Substring scanning covers the rest. It reconstructs paths for candidates and prefers installed executables to common cache copies.
 4. [The watcher](../src/live.rs) reads Windows directory change notifications. It bounds recent changes to 16,384 entries and 5 MiB of path bytes. Overflows set a refresh recommendation. Scans, moves and disconnected drives can leave gaps until a rebuild.
-5. [The desktop](../src/bin/needle-desktop.rs) searches on a worker thread, drops obsolete queued searches and loads nearby icons separately. [Shortcuts](../src/shortcuts.rs) add Desktop and Start menu entries. [History](../src/history.rs) adds matching personal choices even outside the first page. [The Windows interface](../src/bin/desktop/native.rs) owns the hotkey, tray, menus and launch actions. [The renderer](../src/bin/desktop/paint.rs) draws the result list.
+5. [The desktop](../src/bin/needle-desktop.rs) searches on a worker thread, drops obsolete queued searches and loads nearby icons separately. [Shortcuts](../src/shortcuts.rs) add Desktop and Start menu entries. [History](../src/history.rs) adds matching personal choices even outside the first page. [The Windows interface](../src/bin/desktop/native.rs) owns the hotkey, menus and launch actions. [Settings](../src/bin/desktop/settings.rs) uses a native dialog that exists only while open. [The renderer](../src/bin/desktop/paint.rs) draws the result list.
 
 ### Files on disk
 
@@ -54,9 +55,16 @@ The data directory defaults to `%LOCALAPPDATA%\NeedleSearch`. See [the CLI guide
 | `rows`, `dirs` | Original records and directory offsets |
 | `scan.json`, `info.json` | Scan report, index format version and root metadata |
 | `updates.json` | Best-effort live changes and missed-event flag |
+| `settings.json` | Desktop shortcut, automatic refresh and launch recording preferences |
 | `history.json` | Favorites and successful opens, outside the generation |
 
-A rebuild validates a new generation before replacing `CURRENT`. Existing readers can keep their previous mapping while files are retired. The launcher detects a replacement on its next query. Changing roots requires reopening the desktop so that its file watchers use the new configuration. Refreshes require free disk space for both generations and intermediate sorted runs.
+A rebuild validates a new generation before replacing `CURRENT`. Existing readers can keep their previous mapping while files are retired. The launcher detects a replacement on its next query. The desktop replaces its cancellable directory watchers when the roots or exclusions change. Refreshes require free disk space for both generations and intermediate sorted runs.
+
+## Automatic maintenance
+
+The desktop checks every 30 seconds while running. It waits at least 90 seconds after launch, at least 60 seconds without Windows input and a hidden launcher. After a restart it schedules one catch-up pass once the index reaches five minutes old for smaller indexes, or 24 hours old at 250,000 entries and above. The age threshold avoids scanning millions of entries at each sign-in. The first setup scan counts as the current session's catch-up.
+
+If the watcher reports missed events, the age threshold can be bypassed. After a successful refresh there is a six-hour cooldown for missed-event rescans. A failed automatic attempt waits an hour before retrying. Manual refresh is available at any time unless a build is already running. A separate below-normal-priority process handles the scan and exits when done. Settings can disable automatic maintenance independently of live notifications.
 
 ## Optional PowerToys Run adapter
 

@@ -4,20 +4,22 @@ These are measurements from one Windows x64 machine with about 10.4 million inde
 
 ## Desktop memory
 
-The release launcher ran in the background against an existing index. A test queried its process memory counters at four points. All values use MiB, where 1 MiB equals 1,048,576 bytes.
+The v0.2.0 release launcher ran in the background against an existing index. A test queried its process memory counters at four points. All values use MiB, where 1 MiB equals 1,048,576 bytes.
 
 | Moment | Private resident | Total resident | Private commit |
 | --- | ---: | ---: | ---: |
-| Startup | 6.47 | 19.97 | 10.55 |
-| After a search for `unity` | 8.66 | 36.09 | 14.01 |
-| After the search set | 9.82 | 155.73 | 15.41 |
-| After 52 seconds idle | 9.80 | 39.40 | 14.97 |
+| Startup | 6.51 | 21.52 | 10.68 |
+| After a search for `unity` | 8.40 | 34.23 | 14.25 |
+| After the search set | 9.62 | 155.75 | 15.71 |
+| After 52 seconds idle | 9.60 | 39.42 | 14.72 |
+
+The [previous v0.1.0 run](https://github.com/Zeen1th/needle/blob/v0.1.0/BENCHMARK.md) measured 9.82 MiB private and 155.73 MiB total resident after the same search set. These small differences are within the variation expected between individual runs.
 
 **Why can two memory numbers look so different?** The private working set counts resident pages unique to the process. The total working set includes the private portion plus resident shareable pages, including memory-mapped index data and libraries. Private commit measures private committed memory, which can include pages outside RAM. These columns overlap. Do not add them.
 
-The process peaked at 156.38 MiB of total working set during the run. A simple name search can touch only a small range of the index. Searches with few results may scan most of the lowercase name stream. The launcher releases the index mapping after about 45–50 seconds without a query. This lowers the resident total at the cost of reopening the mapping next time.
+The process peaked at 156.15 MiB of total working set during the run. A simple name search can touch only a small range of the index. Searches with few results may scan most of the lowercase name stream. The launcher releases the index mapping after about 45–50 seconds without a query. This lowers the resident total at the cost of reopening the mapping next time.
 
-To reproduce, build an index, quit the tray app and run `.\tools\Test-Desktop.ps1 -MeasureIdle` from the project folder. The test uses a hidden window, the [24 fixed queries](tools/queries.txt) and two follow-ups after the first search. It samples the launcher, excluding the test harness, indexer and system file cache. The tray times the engine's last query separately from icon loading and painting.
+To reproduce, build an index, quit Needle and run `.\tools\Test-Desktop.ps1 -MeasureIdle` from the project folder. The test uses a hidden window, the [24 fixed queries](tools/queries.txt) and two follow-ups after the first search. It samples the launcher, excluding the test harness, indexer and system file cache. The search menu times the engine's last query separately from icon loading and painting.
 
 ## Earlier engine comparison with Everything
 

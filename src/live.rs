@@ -1,11 +1,18 @@
 //! Process-local directory notifications. No service, driver or open network ports.
-use crate::{crawl::can_descend, search::Hit};
+use crate::{
+    crawl::can_descend,
+    locations::{Locations, hidden},
+    search::Hit,
+};
 use anyhow::{Result, bail};
 use std::{
     collections::HashMap,
     fs::{self, OpenOptions},
     io,
-    os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
+    os::windows::{
+        fs::OpenOptionsExt,
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    },
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -15,36 +22,86 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use windows_sys::Win32::Storage::FileSystem::*;
+use windows_sys::Win32::{
+    Foundation::{ERROR_IO_PENDING, WAIT_OBJECT_0},
+    Storage::FileSystem::*,
+    System::{
+        IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
+        Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects},
+    },
+};
+
+fn event() -> io::Result<OwnedHandle> {
+    // SAFETY: an unnamed manual-reset event, exclusively owned until dropped.
+    unsafe {
+        let handle = CreateEventW(std::ptr::null(), 1, 0, std::ptr::null());
+        if handle.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(OwnedHandle::from_raw_handle(handle))
+    }
+}
 
 const CAP: usize = 16_384;
 const MAX_BYTES: usize = 5 << 20;
 type Event = (PathBuf, Option<bool>);
 
-fn notify(root: &Path, tx: SyncSender<(PathBuf, bool)>, missed: &AtomicBool) -> Result<()> {
+fn notify(
+    root: &Path,
+    tx: SyncSender<(PathBuf, bool)>,
+    missed: &AtomicBool,
+    stop: &OwnedHandle,
+    ready: mpsc::Sender<()>,
+) -> Result<()> {
+    let mut ready = Some(ready);
     let file = OpenOptions::new()
         .access_mode(FILE_LIST_DIRECTORY)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED)
         .open(root)?;
+    let done = event()?;
+    let handles = [stop.as_raw_handle(), done.as_raw_handle()];
     let mut buf = vec![0u32; 16384];
     loop {
         let mut size = 0;
-        // SAFETY: synchronous I/O into a DWORD-aligned 64 KiB buffer, held until return.
-        let ok = unsafe {
-            ReadDirectoryChangesW(
-                file.as_raw_handle(),
+        // SAFETY: buffer, event and OVERLAPPED stay alive until completion, including
+        // cancellation when the user switches to a different set of folders.
+        unsafe {
+            let mut op = OVERLAPPED {
+                hEvent: done.as_raw_handle(),
+                ..Default::default()
+            };
+            let handle = file.as_raw_handle();
+            if ReadDirectoryChangesW(
+                handle,
                 buf.as_mut_ptr().cast(),
                 (buf.len() * 4) as u32,
                 1,
                 FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME,
-                &mut size,
                 std::ptr::null_mut(),
+                &mut op,
                 None,
-            )
-        };
-        if ok == 0 {
-            return Err(io::Error::last_os_error().into());
+            ) == 0
+            {
+                let err = io::Error::last_os_error();
+                if err.raw_os_error() != Some(ERROR_IO_PENDING as i32) {
+                    return Err(err.into());
+                }
+            }
+            // Close this reader's startup token only once Windows has armed it.
+            drop(ready.take());
+            let signal = WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE);
+            if signal != WAIT_OBJECT_0 + 1 {
+                CancelIoEx(handle, &op);
+                GetOverlappedResult(handle, &op, &mut size, 1);
+                if signal == WAIT_OBJECT_0 {
+                    return Ok(());
+                }
+                bail!("watch event wait failed");
+            }
+            if GetOverlappedResult(handle, &op, &mut size, 1) == 0 {
+                return Err(io::Error::last_os_error().into());
+            }
         }
         if size == 0 {
             missed.store(true, Ordering::Relaxed);
@@ -84,8 +141,15 @@ fn notify(root: &Path, tx: SyncSender<(PathBuf, bool)>, missed: &AtomicBool) -> 
 
 // Do disk work off both the notification thread and the search thread. A moved-in
 // directory generates only one event, so its children need to be enumerated here.
-fn expand(path: PathBuf, removed: bool, home: &Path, tx: &SyncSender<Event>, missed: &AtomicBool) {
-    if path.starts_with(home) {
+fn expand(
+    path: PathBuf,
+    removed: bool,
+    home: &Path,
+    excluded: &[PathBuf],
+    tx: &SyncSender<Event>,
+    missed: &AtomicBool,
+) {
+    if path.starts_with(home) || hidden(&path, excluded) {
         return;
     }
     if removed {
@@ -108,7 +172,10 @@ fn expand(path: PathBuf, removed: bool, home: &Path, tx: &SyncSender<Event>, mis
                     missed.store(true, Ordering::Relaxed);
                     break;
                 }
-                if child.file_name().to_str().is_some() && child.path() != home {
+                if child.file_name().to_str().is_some()
+                    && child.path() != home
+                    && !hidden(&child.path(), excluded)
+                {
                     queue.push(child.path());
                     budget -= 1;
                 }
@@ -122,6 +189,7 @@ fn expand(path: PathBuf, removed: bool, home: &Path, tx: &SyncSender<Event>, mis
 }
 
 pub struct Live {
+    stop: Arc<OwnedHandle>,
     events: Receiver<Event>,
     missed: Arc<AtomicBool>,
     pub hits: Vec<Hit>,
@@ -155,32 +223,42 @@ impl Live {
             }
         }
     }
-    // Each serving or indexing process owns a single set of blocking readers.
-    // They end with the process when the client closes its input stream.
-    pub fn start(roots: &[PathBuf], home: &Path, dest: &Path) -> Self {
+    pub fn start(locations: &Locations, home: &Path, dest: &Path) -> Result<Self> {
+        let stop = Arc::new(event()?);
         let missed = Arc::new(AtomicBool::new(false));
         let (source, paths) = mpsc::sync_channel(4096);
         let (output, events) = mpsc::sync_channel(CAP);
-        for root in roots {
+        let (starting, started) = mpsc::channel();
+        for root in &locations.roots {
+            let ready = starting.clone();
+            let stop = stop.clone();
             let root = root.clone();
             let sender = source.clone();
             let flag = missed.clone();
             thread::spawn(move || {
-                if let Err(e) = notify(&root, sender, &flag) {
+                if let Err(e) = notify(&root, sender, &flag, &stop, ready) {
                     eprintln!("Cannot watch {}: {e}", root.display());
                     flag.store(true, Ordering::Relaxed);
                 }
             });
         }
         drop(source);
+        drop(starting);
+        // Don't return the first page or start crawling before the readers
+        // are ready. A disconnected volume must not stall the other roots.
+        if started.recv_timeout(Duration::from_secs(2)) == Err(mpsc::RecvTimeoutError::Timeout) {
+            missed.store(true, Ordering::Relaxed);
+        }
         let flag = missed.clone();
         let home = home.to_owned();
+        let excluded = locations.excluded.clone();
         thread::spawn(move || {
             for (path, removed) in paths {
-                expand(path, removed, &home, &output, &flag);
+                expand(path, removed, &home, &excluded, &output, &flag);
             }
         });
         let mut live = Self {
+            stop,
             events,
             missed,
             hits: vec![],
@@ -189,7 +267,7 @@ impl Live {
             dirty: false,
         };
         live.load_updates();
-        live
+        Ok(live)
     }
 
     pub fn missed(&self) -> bool {
@@ -237,5 +315,14 @@ impl Live {
         self.last_save = Instant::now();
         self.dirty = false;
         Ok(())
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        // Readers hold their own references until all pending I/O is drained.
+        unsafe {
+            SetEvent(self.stop.as_raw_handle());
+        }
     }
 }

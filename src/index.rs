@@ -257,7 +257,7 @@ fn merge(dest: &Path, runs: usize, count: usize) -> Result<(usize, u32)> {
     Ok((unique, size))
 }
 
-pub fn build(home: &Path, dest: &Path) -> Result<()> {
+pub fn build(home: &Path, dest: &Path, excluded: &[PathBuf]) -> Result<()> {
     let start = Instant::now();
     let report: Vec<serde_json::Value> =
         serde_json::from_slice(&fs::read(dest.join("scan.json"))?)?;
@@ -268,7 +268,7 @@ pub fn build(home: &Path, dest: &Path) -> Result<()> {
     let runs = create_runs(dest, report.len())?;
     eprintln!("Merging {runs} sorted batches for {count} entries");
     let (unique, size) = merge(dest, runs, count)?;
-    let info = serde_json::json!({"version":1, "entries": count, "unique":unique, "name_bytes":size, "roots":report});
+    let info = serde_json::json!({"version":1, "entries": count, "unique":unique, "name_bytes":size, "roots":report,"excluded":excluded});
     fs::write(dest.join("info.json"), serde_json::to_vec_pretty(&info)?)?;
     let _check = Index::open_dir(dest)?;
     let old = current(home).ok();

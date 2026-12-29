@@ -131,6 +131,15 @@ impl History {
     /// Also consider choices outside the index's first page. Check the same name,
     /// type and path constraints before doing any filesystem IO for these items.
     pub fn results(&self, raw: &str, search: impl FnOnce() -> Vec<Hit>) -> Vec<Hit> {
+        self.results_excluding(raw, &[], search)
+    }
+
+    pub fn results_excluding(
+        &self,
+        raw: &str,
+        excluded: &[PathBuf],
+        search: impl FnOnce() -> Vec<Hit>,
+    ) -> Vec<Hit> {
         let (scope, text) = Scope::split(raw);
         let text = text.trim_end();
         let regular = scope == Scope::All && !text.is_empty();
@@ -147,6 +156,7 @@ impl History {
         let mut seen = HashSet::new();
         let mut eligible = |hit: &Hit| {
             matches(hit, query.as_ref())
+                && !crate::locations::hidden(&hit.0, excluded)
                 && seen.insert(key(hit))
                 && hit
                     .0

@@ -9,15 +9,21 @@ Run commands in PowerShell from the extracted release directory. From a source c
 | `.\needle.exe --help` or `-h` | Show usage |
 | `.\needle.exe --version` or `-V` | Show the package version |
 | `.\needle.exe index ROOT...` | Build an index for one or more existing, non-overlapping directories or drive roots |
-| `.\needle.exe refresh` | Rescan the same roots in a new generation |
+| `.\needle.exe index ROOT --exclude FOLDER` | Skip a folder and its descendants. Repeat `--exclude` to skip several folders. |
+| `.\needle.exe refresh` | Rescan the same roots and exclusions in a new generation |
 | `.\needle.exe stats` | Print JSON metadata, including paths, counts, skipped entries and directory links |
 | `.\needle.exe search QUERY` | Print up to ten matching paths from the current snapshot and exit |
 | `.\needle.exe interactive` or no arguments | Keep the index open and watch for changes. Type `:q` or close stdin to quit. |
 | `.\needle.exe serve` | Read one query per line and return snapshot results as JSON |
 | `.\needle.exe serve --live` | Include live name changes and check returned paths |
 | `.\needle.exe serve --count` | Count every matching snapshot entry while returning up to ten paths |
-| `& '.\Needle Search.exe' --background` | Start the launcher in the tray |
+| `& '.\Needle Search.exe' --background` | Run silently with an existing index and no tray icon |
+| `& '.\Needle Search.exe' --settings` | Open settings in the current or a new launcher |
+| `& '.\Needle Search.exe' --enable-startup` | Register this EXE to start silently at sign-in for the current Windows user |
+| `& '.\Needle Search.exe' --disable-startup` | Remove Needle's sign-in entry |
 | `& '.\Needle Search.exe' --quit` | Request a clean shutdown of the running launcher in this Windows session |
+
+The sign-in setting uses a quoted path and `--background` in the current user's Windows Run key. It is unavailable with a custom `NEEDLE_HOME`. A manual `index` replaces the root and exclusion lists together. Use `refresh` to retain both.
 
 The desktop runs one instance per interactive Windows session. Launching the desktop EXE again without arguments reveals the existing window. The quit request is asynchronous. Wait for the desktop process to exit before replacing it. The CLI does not require a running desktop process.
 

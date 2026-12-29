@@ -15,6 +15,7 @@
 /gen-*/
 /building.lock
 /history.json*
+/settings.json*
 /updates.json*
 /.idea/
 /.vs/

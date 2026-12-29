@@ -1,4 +1,4 @@
-//! Hidden-window regression test. Run separately while the tray instance is closed.
+//! Hidden-window regression tests. Run separately while the launcher is closed.
 use needle::history::History;
 use std::{
     fs,
@@ -75,7 +75,7 @@ impl Launcher {
             wait_until(|| {
                 assert!(
                     child.try_wait().unwrap().is_none(),
-                    "Close the tray instance before testing"
+                    "Close the running launcher before testing"
                 );
                 window = FindWindowW(w!("NeedleLocalSearch"), w!("Needle"));
                 let mut pid = 0;
@@ -191,7 +191,7 @@ impl Drop for Launcher {
 }
 
 #[test]
-#[ignore = "needs exclusive access to the Needle tray and shortcut"]
+#[ignore = "needs exclusive access to Needle and its shortcut"]
 fn opens_a_test_stub_then_recalls_and_stars_it_across_restarts() {
     let _exclusive = EXCLUSIVE.lock().unwrap();
     let dir = tempfile::tempdir().unwrap();
@@ -268,11 +268,26 @@ fn opens_a_test_stub_then_recalls_and_stars_it_across_restarts() {
     app.star();
     wait_until(|| !History::load(&home).unwrap().is_favorite(&hub));
     app.expect_tab("exe:unity", "exe:Unity Hub.exe");
+    let next = dir.path().join("next");
+    fs::create_dir_all(next.join("Replacement folder")).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_needle-desktop"))
+        .env("NEEDLE_HOME", &home)
+        .arg("index")
+        .arg(&next)
+        .arg("--exclude")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    app.expect_tab("! replace", "! Replacement folder");
+    fs::create_dir(next.join("Fresh project")).unwrap();
+    sleep(Duration::from_millis(200));
+    app.expect_tab("! fresh", "! Fresh project");
     drop(app);
 }
 
 #[test]
-#[ignore = "requires a local index and exclusive access to the tray"]
+#[ignore = "requires a local index and exclusive access to the launcher"]
 fn measure_local_index() {
     let _exclusive = EXCLUSIVE.lock().unwrap();
     let home = needle::data_dir().unwrap();

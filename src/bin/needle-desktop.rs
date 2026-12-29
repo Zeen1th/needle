@@ -4,6 +4,10 @@
 mod native;
 #[path = "desktop/paint.rs"]
 mod paint;
+#[path = "desktop/preferences.rs"]
+mod preferences;
+#[path = "desktop/settings.rs"]
+mod settings;
 use anyhow::{Context, Result, ensure};
 use native::*;
 use needle::{
@@ -11,10 +15,13 @@ use needle::{
     history::{History, SCOPES, Scope},
     index::{self, Index},
     live::Live,
+    locations::Locations,
     search::Hit,
     shortcuts::{Shortcuts, display_name, is_link},
 };
 use paint::{BG, Canvas, TEXT};
+use preferences::Maintenance;
+use preferences::{FALLBACK, Preferences, Shortcut, indexer};
 use std::{
     mem::size_of,
     path::PathBuf,
@@ -38,7 +45,6 @@ use windows_sys::{
             Controls::{EM_LIMITTEXT, EM_SETMARGINS, EM_SETSEL},
             HiDpi::*,
             Input::KeyboardAndMouse::*,
-            Shell::NIN_SELECT,
             WindowsAndMessaging::*,
         },
     },
@@ -58,6 +64,8 @@ const COMPLETE: u32 = WM_APP + 2;
 const SHOW: u32 = WM_APP + 3;
 const HIDE: u32 = WM_APP + 4;
 const MENU: u32 = WM_APP + 5;
+const CONFIGURE: u32 = WM_APP + 6;
+const MISSED: u32 = WM_APP + 9;
 const ICONS: u32 = WM_APP + 7;
 const CHOOSE_FILTER: u32 = WM_APP + 8;
 
@@ -100,9 +108,10 @@ fn engine(
     let home = needle::data_dir()?;
     let mut dest = index::current(&home)?;
     let mut db = Some(Index::open_dir(&dest)?);
-    let roots = db.as_ref().unwrap().roots();
-    let mut live = Live::start(&roots, &home, &dest);
-    let mut shortcuts = Shortcuts::discover();
+    let mut locations = Locations::read(db.as_ref().unwrap())?;
+    let mut live = Live::start(&locations, &home, &dest)?;
+    let mut shortcuts = Shortcuts::discover(&locations.excluded);
+    let mut reported = false;
     let mut scanned = Instant::now();
     let mut last_search = Instant::now();
     loop {
@@ -110,6 +119,12 @@ fn engine(
             Ok(t) => t,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 live.poll();
+                if live.missed() && !reported {
+                    unsafe {
+                        PostMessageW(window as HWND, MISSED, 0, 0);
+                    }
+                    reported = true;
+                }
                 // Keep the name-change readers alive, release mapped pages when idle.
                 if last_search.elapsed() >= Duration::from_secs(45) {
                     db = None;
@@ -125,24 +140,29 @@ fn engine(
         let latest = index::current(&home)?;
         if latest != dest || db.is_none() {
             let next = Index::open_dir(&latest)?;
-            ensure!(
-                next.roots() == roots,
-                "Indexed drives changed. Reopen Needle."
-            );
             if latest != dest {
-                live.rebase(&latest);
+                let updated = Locations::read(&next)?;
+                if updated != locations {
+                    live = Live::start(&updated, &home, &latest)?;
+                    locations = updated;
+                    shortcuts = Shortcuts::discover(&locations.excluded);
+                    scanned = Instant::now();
+                } else {
+                    live.rebase(&latest);
+                }
+                reported = false;
                 dest = latest;
             }
             db = Some(next);
         }
         let index = db.as_ref().unwrap();
         if scanned.elapsed() >= Duration::from_secs(30) {
-            shortcuts = Shortcuts::discover();
+            shortcuts = Shortcuts::discover(&locations.excluded);
             scanned = Instant::now();
         }
         live.poll();
         let started = Instant::now();
-        let hits = history.results(&term, || {
+        let hits = history.results_excluding(&term, &locations.excluded, || {
             let mut hits = index.search(&term, false, Some(&live.hits)).hits;
             shortcuts.prioritize(&term, &mut hits);
             hits
@@ -174,7 +194,8 @@ fn engine(
 
 #[derive(Default)]
 struct View {
-    binding: Option<&'static str>,
+    binding: Option<String>,
+    prefs: Preferences,
     history: Arc<History>,
     history_error: bool,
     page: Page,
@@ -329,7 +350,7 @@ impl View {
         if let Some(hit) = self.page.hits.get(self.selected) {
             if native::open(hwnd, hit, action) {
                 dismiss(hwnd);
-                if action == Action::Launch {
+                if action == Action::Launch && self.prefs.remember {
                     Arc::make_mut(&mut self.history).record(&self.input, hit);
                     self.save_history();
                     if self.input.is_empty() {
@@ -399,18 +420,6 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             WM_ACTIVATE if wp & 0xffff == WA_INACTIVE as usize => {
                 PostMessageW(hwnd, HIDE, 0, 0);
-                0
-            }
-            TRAY => {
-                match lp as u32 {
-                    WM_LBUTTONUP | NIN_SELECT => {
-                        PostMessageW(hwnd, SHOW, 0, 0);
-                    }
-                    WM_RBUTTONUP | WM_CONTEXTMENU => {
-                        PostMessageW(hwnd, MENU, 0, 0);
-                    }
-                    _ => {}
-                }
                 0
             }
             WM_SETFOCUS => {
@@ -485,23 +494,34 @@ fn run() -> Result<()> {
         return native::quit();
     }
     let background = std::env::args().any(|s| s == "--background");
-    let Some(_instance) = Instance::claim(background)? else {
+    let configure = std::env::args().any(|s| s == "--settings");
+    let Some(_instance) = Instance::claim(background, configure)? else {
         return Ok(());
     };
     let home = needle::data_dir()?;
-    index::current(&home).context(
-        "Create your search index first. Open PowerShell in the extracted Needle folder and run\n\n.\\needle.exe index \"$HOME\"\n\nTo index a different folder, replace \"$HOME\" with its path. Then open Needle Search again."
-    )?;
     let _com = Com::init();
+    let mut prefs = Preferences::load(&home).context("Check the Needle settings.json file.")?;
+    let setup = !home.join("CURRENT").exists();
     // SAFETY: HWNDs, the back buffer and the native edit control live on this thread.
     // All notification payloads are channel messages, never pointers to another thread.
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
+        if setup {
+            if background {
+                return Ok(());
+            }
+            let Some(saved) = settings::show(null_mut(), &home, &prefs, None, false)? else {
+                return Ok(());
+            };
+            prefs = saved.prefs;
+        }
+        index::current(&home)?;
         let instance = GetModuleHandleW(null());
         let class = WNDCLASSW {
             style: CS_DROPSHADOW,
             lpfnWndProc: Some(proc),
             hInstance: instance,
+            hIcon: LoadIconW(instance, 101usize as _),
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
             lpszClassName: CLASS,
             ..Default::default()
@@ -563,7 +583,7 @@ fn run() -> Result<()> {
         );
         SendMessageW(edit, EM_LIMITTEXT, 1024, 0);
         paint::install(edit);
-        let tray = Tray::attach(hwnd);
+        let mut binding = Binding::new(hwnd, prefs.shortcut);
         let window = hwnd as usize;
         let (queries, requests) = mpsc::channel();
         let (replies, pages) = mpsc::channel();
@@ -578,7 +598,8 @@ fn run() -> Result<()> {
         });
         let history = History::load(&home);
         let mut view = View {
-            binding: tray.binding,
+            binding: binding.shortcut.map(Shortcut::label),
+            prefs,
             history_error: history.is_err(),
             history: Arc::new(history.unwrap_or_default()),
             ..View::default()
@@ -589,21 +610,16 @@ fn run() -> Result<()> {
             present(hwnd, &canvas, &view);
         }
         PostMessageW(hwnd, EDITED, 0, 0);
-        if tray.binding.is_none() && !background {
-            MessageBoxW(
-                hwnd,
-                w!(
-                    "Both Ctrl+Shift+Space and Ctrl+Alt+F are in use. You can still open Needle from the tray icon."
-                ),
-                w!("Needle"),
-                MB_ICONINFORMATION,
-            );
+        if !setup && (configure || binding.shortcut.is_none() && !background) {
+            PostMessageW(hwnd, CONFIGURE, 0, 0);
         }
+        let mut maintenance = Maintenance::new(&home, setup);
+        SetTimer(hwnd, 2, 30000, None);
         let mut msg = MSG::default();
         let mut height = HEADER;
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             match msg.message {
-                WM_HOTKEY if msg.wParam == HOTKEY as usize => {
+                WM_HOTKEY if msg.wParam == binding.id as usize => {
                     if IsWindowVisible(hwnd) != 0 && GetForegroundWindow() == hwnd {
                         dismiss(hwnd);
                     } else {
@@ -627,8 +643,42 @@ fn run() -> Result<()> {
                         SendMessageW(edit, EM_SETSEL, caret, caret as isize);
                     }
                 }
-                MENU => match tray.menu(&view) {
-                    OPEN => present(hwnd, &canvas, &view),
+                MISSED => view.page.missed = true,
+                CONFIGURE => {
+                    dismiss(hwnd);
+                    match settings::show(
+                        hwnd,
+                        &home,
+                        &view.prefs,
+                        binding.shortcut,
+                        view.refresh.is_some(),
+                    ) {
+                        Ok(Some(saved)) => {
+                            view.prefs = saved.prefs;
+                            binding.change(hwnd, view.prefs.shortcut);
+                            view.binding = binding.shortcut.map(Shortcut::label);
+                            if let Some(child) = saved.build {
+                                view.refresh = Some(child);
+                                SetTimer(hwnd, 1, 1000, None);
+                            }
+                            PostMessageW(hwnd, EDITED, 0, 0);
+                        }
+                        Ok(None) => {}
+                        Err(e) => {
+                            MessageBoxW(
+                                hwnd,
+                                wide(&format!("{e:#}")).as_ptr(),
+                                w!("Needle settings"),
+                                MB_ICONWARNING,
+                            );
+                        }
+                    }
+                    present(hwnd, &canvas, &view);
+                }
+                MENU => match native::menu(hwnd, &view) {
+                    SETTINGS => {
+                        PostMessageW(hwnd, CONFIGURE, 0, 0);
+                    }
                     FILTER_MENU => {
                         PostMessageW(hwnd, CHOOSE_FILTER, 0, 0);
                     }
@@ -652,18 +702,13 @@ fn run() -> Result<()> {
                         DestroyWindow(hwnd);
                         continue;
                     }
-                    REFRESH if view.refresh.is_none() => {
-                        match Command::new(std::env::current_exe()?)
-                            .arg("refresh")
-                            .spawn()
-                        {
-                            Ok(child) => {
-                                view.refresh = Some(child);
-                                SetTimer(hwnd, 1, 1000, None);
-                            }
-                            Err(_) => view.notice = "Could not start the indexer.".into(),
+                    REFRESH if view.refresh.is_none() => match indexer(None) {
+                        Ok(child) => {
+                            view.refresh = Some(child);
+                            SetTimer(hwnd, 1, 1000, None);
                         }
-                    }
+                        Err(_) => view.notice = "Could not start the indexer.".into(),
+                    },
                     _ => {}
                 },
                 EDITED => {
@@ -741,6 +786,9 @@ fn run() -> Result<()> {
                                 view.toggle_favorite(hwnd)
                             }
                         }
+                        VK_OEM_COMMA if ctrl => {
+                            PostMessageW(hwnd, CONFIGURE, 0, 0);
+                        }
                         VK_F1 => {
                             PostMessageW(hwnd, CHOOSE_FILTER, 0, 0);
                         }
@@ -817,6 +865,21 @@ fn run() -> Result<()> {
                         SetFocus(edit);
                     }
                 }
+                WM_TIMER if msg.wParam == 2 => {
+                    if view.prefs.automatic
+                        && view.refresh.is_none()
+                        && IsWindowVisible(hwnd) == 0
+                        && maintenance.ready(view.page.missed, view.page.count)
+                        && preferences::system_idle()
+                    {
+                        maintenance.attempted();
+                        if let Ok(child) = indexer(None) {
+                            view.refresh = Some(child);
+                            SetTimer(hwnd, 1, 1000, None);
+                        }
+                    }
+                    continue;
+                }
                 WM_TIMER if msg.wParam == 1 => {
                     if let Some(child) = &mut view.refresh
                         && let Ok(Some(status)) = child.try_wait()
@@ -824,6 +887,7 @@ fn run() -> Result<()> {
                         KillTimer(hwnd, 1);
                         view.refresh = None;
                         if status.success() {
+                            maintenance.finished();
                             PostMessageW(hwnd, EDITED, 0, 0);
                         } else {
                             view.notice =
@@ -831,7 +895,6 @@ fn run() -> Result<()> {
                         }
                     }
                 }
-                m if m != 0 && m == tray.restarted => tray.restore(),
                 _ => {
                     TranslateMessage(&msg);
                     DispatchMessageW(&msg);
@@ -855,7 +918,6 @@ fn run() -> Result<()> {
             paint::hint(edit, &view);
             InvalidateRect(hwnd, null(), 0);
         }
-        drop(tray);
         drop(queries);
         drop(art);
         worker
@@ -865,7 +927,17 @@ fn run() -> Result<()> {
     Ok(())
 }
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("refresh") {
+    let arg = std::env::args().nth(1);
+    if matches!(
+        arg.as_deref(),
+        Some("--enable-startup" | "--disable-startup")
+    ) {
+        if preferences::set_startup(arg.as_deref() == Some("--enable-startup")).is_err() {
+            std::process::exit(1);
+        }
+        return;
+    }
+    if matches!(arg.as_deref(), Some("index" | "refresh")) {
         if needle::cli().is_err() {
             std::process::exit(1);
         }

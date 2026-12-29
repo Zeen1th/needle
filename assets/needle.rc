@@ -1,0 +1,58 @@
+#include <windows.h>
+#pragma code_page(65001)
+101 ICON "assets\\needle.ico"
+
+102 DIALOGEX 0, 0, 374, 296
+STYLE DS_SETFONT | DS_CENTER | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Needle settings"
+FONT 10, "Segoe UI"
+BEGIN
+    ICON            101, 110, 13, 11, 22, 22
+    LTEXT           "Search locations", 111, 44, 10, 314, 11
+    LTEXT           "Choose folders or drives. Changing this list rebuilds the index.", 112, 44, 24, 318, 15
+    LTEXT           "&Search in", -1, 14, 46, 158, 12
+    LTEXT           "&Exclude folders", -1, 192, 46, 160, 12
+    LISTBOX         120, 14, 61, 168, 66, WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT
+    PUSHBUTTON      "Add folder...", 121, 14, 132, 78, 18
+    PUSHBUTTON      "Remove", 122, 96, 132, 64, 18
+    LISTBOX         130, 192, 61, 168, 66, WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT
+    PUSHBUTTON      "Add folder...", 131, 192, 132, 78, 18
+    PUSHBUTTON      "Remove", 132, 274, 132, 64, 18
+    CONTROL         "", -1, "Static", SS_ETCHEDHORZ, 14, 161, 346, 1
+    LTEXT           "Open &Needle", -1, 14, 178, 75, 12
+    COMBOBOX        140, 98, 174, 92, 88, WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL
+    LTEXT           "+", -1, 195, 177, 9, 12
+    COMBOBOX        141, 207, 174, 69, 110, WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL
+    PUSHBUTTON      "Reset", 142, 295, 173, 65, 18
+    AUTOCHECKBOX    "Start with &Windows", 150, 14, 199, 160, 14
+    AUTOCHECKBOX    "Remember what I &open", 151, 192, 199, 168, 14
+    AUTOCHECKBOX    "&Refresh the index automatically when idle", 152, 14, 218, 346, 14
+    LTEXT           "Settings are available from the search bar with Ctrl + comma.", 153, 14, 239, 346, 18
+    CONTROL         "", -1, "Static", SS_ETCHEDHORZ, 14, 259, 346, 1
+    CONTROL         "", 154, "msctls_progress32", 0x08 | WS_DISABLED, 14, 274, 176, 6
+    DEFPUSHBUTTON   "Save", IDOK, 202, 267, 76, 21
+    PUSHBUTTON      "Cancel", IDCANCEL, 284, 267, 76, 21
+END
+
+1 VERSIONINFO
+ FILEVERSION 0,2,0,0
+ PRODUCTVERSION 0,2,0,0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "Needle Search"
+            VALUE "FileVersion", "0.2.0"
+            VALUE "ProductName", "Needle"
+            VALUE "ProductVersion", "0.2.0"
+            VALUE "OriginalFilename", "Needle Search.exe"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

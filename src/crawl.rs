@@ -59,7 +59,7 @@ fn record(out: &mut impl Write, parent: u32, name: &str, directory: bool) -> Res
 }
 
 // Directory numbers are assigned at discovery. The stack only holds pending directories.
-fn scan(root: &Path, dest: &Path, ignore: &Path) -> Result<Stats> {
+fn scan(root: &Path, dest: &Path, ignore: &Path, excluded: &[PathBuf]) -> Result<Stats> {
     let start = Instant::now();
     let mut out = BufWriter::with_capacity(1 << 20, File::create_new(dest)?);
     let mut stats = Stats {
@@ -91,7 +91,8 @@ fn scan(root: &Path, dest: &Path, ignore: &Path) -> Result<Stats> {
                 continue;
             };
             if data.is_dir() {
-                if entry.path() == ignore {
+                let path = entry.path();
+                if path == ignore || crate::locations::hidden(&path, excluded) {
                     continue;
                 }
                 stats.folders += 1;
@@ -125,7 +126,8 @@ fn scan(root: &Path, dest: &Path, ignore: &Path) -> Result<Stats> {
     Ok(stats)
 }
 
-pub fn spool(paths: &[PathBuf], dest: &Path) -> Result<()> {
+pub fn spool(locations: &crate::locations::Locations, dest: &Path) -> Result<()> {
+    let paths = &locations.roots;
     fs::create_dir_all(dest)?;
     let ignore = dest.parent().unwrap();
     let rows = thread::scope(|scope| -> Result<Vec<Stats>> {
@@ -133,7 +135,14 @@ pub fn spool(paths: &[PathBuf], dest: &Path) -> Result<()> {
             .iter()
             .enumerate()
             .map(|(i, path)| {
-                scope.spawn(move || scan(path, &dest.join(format!("{i}.raw")), ignore))
+                scope.spawn(move || {
+                    scan(
+                        path,
+                        &dest.join(format!("{i}.raw")),
+                        ignore,
+                        &locations.excluded,
+                    )
+                })
             })
             .collect();
         workers.into_iter().map(|w| w.join().unwrap()).collect()

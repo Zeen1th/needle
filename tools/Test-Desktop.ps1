@@ -5,7 +5,7 @@ Push-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 $previous = $env:NEEDLE_MEASURE_IDLE
 try {
     if (Get-Process -Name 'Needle Search','needle-desktop' -ErrorAction SilentlyContinue) {
-        throw 'Quit Needle before testing the tray and global shortcuts.'
+        throw 'Quit Needle before testing the launcher and global shortcuts.'
     }
     if ($MeasureIdle) { $env:NEEDLE_MEASURE_IDLE = '1' }
     cargo test --release --locked --test personal_desktop -- --ignored --nocapture --test-threads=1
