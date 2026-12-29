@@ -1,0 +1,1010 @@
+#![windows_subsystem = "windows"]
+
+#[path = "desktop/native.rs"]
+mod native;
+#[path = "desktop/paint.rs"]
+mod paint;
+use anyhow::{Context, Result, ensure};
+use native::*;
+use needle::{
+    filters,
+    history::{History, SCOPES, Scope},
+    index::{self, Index},
+    live::Live,
+    search::Hit,
+    shortcuts::{Shortcuts, display_name, is_link},
+};
+use paint::{BG, Canvas, TEXT};
+use std::{
+    mem::size_of,
+    path::PathBuf,
+    process::{Child, Command},
+    ptr::{null, null_mut},
+    sync::{Arc, mpsc},
+    time::{Duration, Instant},
+};
+use windows_sys::{
+    Win32::{
+        Foundation::*,
+        Graphics::{Dwm::*, Gdi::*},
+        System::{
+            LibraryLoader::GetModuleHandleW,
+            ProcessStatus::{
+                K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
+            },
+            Threading::{CreateMutexW, GetCurrentProcess},
+        },
+        UI::{
+            Controls::{EM_LIMITTEXT, EM_SETMARGINS, EM_SETSEL},
+            HiDpi::*,
+            Input::KeyboardAndMouse::*,
+            Shell::NIN_SELECT,
+            WindowsAndMessaging::*,
+        },
+    },
+    core::w,
+};
+
+const W: i32 = 640;
+const EMPTY_EDIT_WIDTH: i32 = W - 270;
+const HEADER: i32 = 56;
+const BODY: i32 = HEADER + 12;
+const ROW: i32 = 54;
+const STAR: i32 = W - 151;
+const VISIBLE: usize = 6;
+const H: i32 = BODY + ROW * VISIBLE as i32 + 11;
+const EDITED: u32 = WM_APP + 1;
+const COMPLETE: u32 = WM_APP + 2;
+const SHOW: u32 = WM_APP + 3;
+const HIDE: u32 = WM_APP + 4;
+const MENU: u32 = WM_APP + 5;
+const ICONS: u32 = WM_APP + 7;
+const CHOOSE_FILTER: u32 = WM_APP + 8;
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+fn rgb(n: u32) -> u32 {
+    n.swap_bytes() >> 8
+}
+fn scale(v: i32, dpi: i32) -> i32 {
+    (v * dpi + 48) / 96
+}
+fn comma(n: u64) -> String {
+    if n < 1000 {
+        n.to_string()
+    } else {
+        format!("{},{:03}", comma(n / 1000), n % 1000)
+    }
+}
+
+#[derive(Default)]
+struct Page {
+    query: String,
+    hits: Vec<Hit>,
+    elapsed: f64,
+    count: u64,
+    missed: bool,
+}
+
+struct Request {
+    term: String,
+    history: Arc<History>,
+}
+
+fn engine(
+    window: usize,
+    rx: mpsc::Receiver<Request>,
+    tx: mpsc::Sender<Result<Page>>,
+) -> Result<()> {
+    let home = needle::data_dir()?;
+    let mut dest = index::current(&home)?;
+    let mut db = Some(Index::open_dir(&dest)?);
+    let roots = db.as_ref().unwrap().roots();
+    let mut live = Live::start(&roots, &home, &dest);
+    let mut shortcuts = Shortcuts::discover();
+    let mut scanned = Instant::now();
+    let mut last_search = Instant::now();
+    loop {
+        let mut request = match rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(t) => t,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                live.poll();
+                // Keep the name-change readers alive, release mapped pages when idle.
+                if last_search.elapsed() >= Duration::from_secs(45) {
+                    db = None;
+                }
+                continue;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+        for newer in rx.try_iter() {
+            request = newer;
+        }
+        let Request { term, history } = request;
+        let latest = index::current(&home)?;
+        if latest != dest || db.is_none() {
+            let next = Index::open_dir(&latest)?;
+            ensure!(
+                next.roots() == roots,
+                "Indexed drives changed. Reopen Needle."
+            );
+            if latest != dest {
+                live.rebase(&latest);
+                dest = latest;
+            }
+            db = Some(next);
+        }
+        let index = db.as_ref().unwrap();
+        if scanned.elapsed() >= Duration::from_secs(30) {
+            shortcuts = Shortcuts::discover();
+            scanned = Instant::now();
+        }
+        live.poll();
+        let started = Instant::now();
+        let hits = history.results(&term, || {
+            let mut hits = index.search(&term, false, Some(&live.hits)).hits;
+            shortcuts.prioritize(&term, &mut hits);
+            hits
+        });
+        if !term.is_empty() {
+            last_search = Instant::now();
+        }
+        let page = Page {
+            query: term,
+            hits,
+            elapsed: started.elapsed().as_secs_f64() * 1000.,
+            count: index.info["entries"].as_u64().unwrap_or(0),
+            missed: live.missed(),
+        };
+        if tx.send(Ok(page)).is_err() {
+            break;
+        }
+        // SAFETY: no references cross this boundary. Data travels through channels.
+        unsafe {
+            PostMessageW(window as HWND, COMPLETE, 0, 0);
+        }
+    }
+    live.poll();
+    if index::current(&home)? == dest {
+        live.save()?;
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct View {
+    binding: Option<&'static str>,
+    history: Arc<History>,
+    history_error: bool,
+    page: Page,
+    input: String,
+    selected: usize,
+    top: usize,
+    pointer: Option<(i32, i32)>,
+    pending: bool,
+    notice: String,
+    refresh: Option<Child>,
+    icons: Vec<Icon>,
+    icon_range: std::ops::Range<usize>,
+    generation: u64,
+    last_elapsed: f64,
+}
+
+impl View {
+    // Personal lists can exceed the normal ten matches. Load a screen on
+    // each side of the visible rows instead of allocating icons for every entry.
+    fn request_icons(&mut self, art: &mpsc::Sender<(u64, Vec<Hit>)>) {
+        let len = self.page.hits.len();
+        if len == 0
+            || (self.icon_range.start <= self.top
+                && (self.top + VISIBLE).min(len) <= self.icon_range.end)
+        {
+            return;
+        }
+        self.generation += 1;
+        self.icons.clear();
+        self.icon_range = self.top.saturating_sub(VISIBLE)..(self.top + 2 * VISIBLE).min(len);
+        let _ = art.send((
+            self.generation,
+            self.page.hits[self.icon_range.clone()].to_vec(),
+        ));
+    }
+
+    // Mouse and keyboard share a single selection. Only physical movement should
+    // take it back from the keyboard or wheel after a redraw.
+    fn hover(&mut self, point: (i32, i32)) -> bool {
+        if self.pointer.replace(point) == Some(point) {
+            return false;
+        }
+        let Some(row) = self.row_at(point) else {
+            return false;
+        };
+        if row == self.selected {
+            return false;
+        }
+        self.move_to(row);
+        true
+    }
+
+    fn row_at(&self, (x, y): (i32, i32)) -> Option<usize> {
+        if self.pending
+            || self.status().is_some()
+            || !(12..W - 14).contains(&x)
+            || !(BODY..BODY + VISIBLE as i32 * ROW).contains(&y)
+        {
+            return None;
+        }
+        let index = self.top + ((y - BODY) / ROW) as usize;
+        (index < self.page.hits.len()).then_some(index)
+    }
+
+    fn move_to(&mut self, index: usize) {
+        self.selected = index.min(self.page.hits.len().saturating_sub(1));
+        self.top = self
+            .top
+            .min(self.selected)
+            .max((self.selected + 1).saturating_sub(VISIBLE));
+    }
+    fn status(&self) -> Option<&str> {
+        if !self.notice.is_empty() {
+            return Some(&self.notice);
+        }
+        if self.input.trim().is_empty() && self.page.hits.is_empty() {
+            if self.refresh.is_some() {
+                return Some("Refreshing the index…  You can still search.");
+            }
+            if self.page.missed {
+                return Some("Some changes were missed. Use the menu to refresh the index.");
+            }
+        } else if self.page.hits.is_empty() && !self.pending {
+            return Some(match Scope::split(&self.input) {
+                (Scope::Favorites, "") => {
+                    "No favorites yet. Click a star or press Ctrl+D on a result."
+                }
+                (Scope::Recent, "") => "Items you open with Needle will appear here.",
+                (Scope::Favorites, _) => "No matching favorites.",
+                (Scope::Recent, _) => "No matching recent items.",
+                _ => "No matches. Try a shorter name or refresh the index.",
+            });
+        }
+        None
+    }
+    fn height(&self) -> i32 {
+        let rows = if self.status().is_some() {
+            1
+        } else {
+            self.page.hits.len().min(VISIBLE)
+        };
+        if rows == 0 {
+            HEADER
+        } else {
+            BODY + rows as i32 * ROW + 11
+        }
+    }
+    fn completion(&self) -> Option<String> {
+        let query = self.input.trim_start();
+        let typed = filters::name_part(Scope::split(query).1);
+        if self.pending || typed.is_empty() {
+            return None;
+        }
+        let (path, dir) = self.page.hits.get(self.selected)?;
+        let name = display_name(path, *dir);
+        let prefix = name.get(..typed.len())?;
+        (name.len() > typed.len() && prefix.to_lowercase() == typed.to_lowercase())
+            .then(|| format!("{}{name}", &query[..query.len() - typed.len()]))
+    }
+    fn save_history(&mut self) {
+        self.history_error = self.history.save().is_err();
+    }
+
+    fn can_act(&self, hwnd: HWND) -> bool {
+        // The edit control can be one message ahead of EDITED. Never open or
+        // star a previous result while the user is typing over the home list.
+        !self.pending
+            && self.status().is_none()
+            && self.input == read_query(unsafe { GetDlgItem(hwnd, 1) })
+    }
+
+    fn toggle_favorite(&mut self, hwnd: HWND) {
+        if !self.can_act(hwnd) {
+            return;
+        }
+        if let Some(hit) = self.page.hits.get(self.selected) {
+            Arc::make_mut(&mut self.history).toggle(hit);
+            self.save_history();
+            // Don't shuffle a normal search underneath the pointer.
+            if self.input.trim().is_empty() || Scope::split(&self.input).0 == Scope::Favorites {
+                unsafe {
+                    PostMessageW(hwnd, EDITED, 0, 0);
+                }
+            }
+        }
+    }
+
+    fn open(&mut self, hwnd: HWND, action: Action) {
+        if !self.can_act(hwnd) {
+            return;
+        }
+        if let Some(hit) = self.page.hits.get(self.selected) {
+            if native::open(hwnd, hit, action) {
+                dismiss(hwnd);
+                if action == Action::Launch {
+                    Arc::make_mut(&mut self.history).record(&self.input, hit);
+                    self.save_history();
+                    if self.input.is_empty() {
+                        unsafe {
+                            PostMessageW(hwnd, EDITED, 0, 0);
+                        }
+                    }
+                }
+            } else {
+                self.notice =
+                    "Windows could not open this item. Refresh the index if it moved.".into();
+            }
+        }
+    }
+}
+unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // SAFETY: Windows invokes this on the UI thread. GWLP_USERDATA stores the memory
+    // DC only while its owner lives. All events carrying app data use Rust channels.
+    unsafe {
+        match msg {
+            WM_PAINT => {
+                let mut p = PAINTSTRUCT::default();
+                let dc = BeginPaint(hwnd, &mut p);
+                let back = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as HDC;
+                if !back.is_null() {
+                    let r = p.rcPaint;
+                    BitBlt(
+                        dc,
+                        r.left,
+                        r.top,
+                        r.right - r.left,
+                        r.bottom - r.top,
+                        back,
+                        r.left,
+                        r.top,
+                        SRCCOPY,
+                    );
+                }
+                EndPaint(hwnd, &p);
+                0
+            }
+            WM_PRINTCLIENT => {
+                let back = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as HDC;
+                let mut rect = RECT::default();
+                GetClientRect(hwnd, &mut rect);
+                if !back.is_null() {
+                    BitBlt(
+                        wp as HDC,
+                        0,
+                        0,
+                        rect.right,
+                        rect.bottom,
+                        back,
+                        0,
+                        0,
+                        SRCCOPY,
+                    );
+                }
+                0
+            }
+            WM_ERASEBKGND => 1,
+            WM_CTLCOLOREDIT => {
+                SetTextColor(wp as HDC, rgb(TEXT));
+                SetBkColor(wp as HDC, rgb(BG));
+                SetDCBrushColor(wp as HDC, rgb(BG));
+                GetStockObject(DC_BRUSH) as isize
+            }
+            WM_ACTIVATE if wp & 0xffff == WA_INACTIVE as usize => {
+                PostMessageW(hwnd, HIDE, 0, 0);
+                0
+            }
+            TRAY => {
+                match lp as u32 {
+                    WM_LBUTTONUP | NIN_SELECT => {
+                        PostMessageW(hwnd, SHOW, 0, 0);
+                    }
+                    WM_RBUTTONUP | WM_CONTEXTMENU => {
+                        PostMessageW(hwnd, MENU, 0, 0);
+                    }
+                    _ => {}
+                }
+                0
+            }
+            WM_SETFOCUS => {
+                SetFocus(GetDlgItem(hwnd, 1));
+                0
+            }
+            WM_COMMAND if (wp >> 16) as u32 == EN_CHANGE => {
+                PostMessageW(hwnd, EDITED, 0, 0);
+                0
+            }
+            WM_DESTROY => {
+                PostQuitMessage(0);
+                0
+            }
+            _ => DefWindowProcW(hwnd, msg, wp, lp),
+        }
+    }
+}
+
+fn read_query(edit: HWND) -> String {
+    unsafe {
+        let mut buf = vec![0u16; GetWindowTextLengthW(edit) as usize + 1];
+        let n = GetWindowTextW(edit, buf.as_mut_ptr(), buf.len() as i32);
+        String::from_utf16_lossy(&buf[..n as usize])
+    }
+}
+
+fn dismiss(hwnd: HWND) {
+    unsafe {
+        ShowWindow(hwnd, SW_HIDE);
+        let edit = GetDlgItem(hwnd, 1);
+        if GetWindowTextLengthW(edit) > 0 {
+            SetWindowTextW(edit, w!(""));
+        }
+    }
+}
+
+fn pointer_position(lp: LPARAM, dpi: i32) -> (i32, i32) {
+    let logical = |n: i16| (n as i32 * 96).div_euclid(dpi);
+    (logical(lp as i16), logical((lp >> 16) as i16))
+}
+
+fn present(hwnd: HWND, canvas: &Canvas, view: &View) {
+    let area = native::monitor();
+    let x = area.left + (area.right - area.left - canvas.s(W)) / 2;
+    let offset = ((area.bottom - area.top) / 5)
+        .min(area.bottom - area.top - canvas.s(H))
+        .max(0);
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            x,
+            area.top + offset,
+            canvas.s(W),
+            canvas.s(view.height()),
+            SWP_SHOWWINDOW,
+        );
+        SetForegroundWindow(hwnd);
+        let edit = GetDlgItem(hwnd, 1);
+        SetFocus(edit);
+        SendMessageW(edit, EM_SETSEL, 0, -1);
+        if view.input.is_empty() && !view.page.hits.is_empty() {
+            // Recheck cached items that may have moved while the window was hidden.
+            PostMessageW(hwnd, EDITED, 0, 0);
+        }
+    }
+}
+
+fn run() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--quit") {
+        return native::quit();
+    }
+    let background = std::env::args().any(|s| s == "--background");
+    let Some(_instance) = Instance::claim(background)? else {
+        return Ok(());
+    };
+    let home = needle::data_dir()?;
+    index::current(&home).context(
+        "Create your search index first. Open PowerShell in the extracted Needle folder and run\n\n.\\needle.exe index \"$HOME\"\n\nTo index a different folder, replace \"$HOME\" with its path. Then open Needle Search again."
+    )?;
+    let _com = Com::init();
+    // SAFETY: HWNDs, the back buffer and the native edit control live on this thread.
+    // All notification payloads are channel messages, never pointers to another thread.
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
+        let instance = GetModuleHandleW(null());
+        let class = WNDCLASSW {
+            style: CS_DROPSHADOW,
+            lpfnWndProc: Some(proc),
+            hInstance: instance,
+            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            lpszClassName: CLASS,
+            ..Default::default()
+        };
+        ensure!(
+            RegisterClassW(&class) != 0,
+            "Could not register the search window"
+        );
+        let area = native::monitor();
+        let dpi = (GetDpiForSystem() as i32)
+            .min((area.bottom - area.top - 8) * 96 / H)
+            .min((area.right - area.left - 12) * 96 / W)
+            .max(64);
+        let s = |n| scale(n, dpi);
+        let hwnd = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            CLASS,
+            w!("Needle"),
+            WS_POPUP | WS_CLIPCHILDREN,
+            area.left,
+            area.top,
+            s(W),
+            s(HEADER),
+            null_mut(),
+            null_mut(),
+            instance,
+            null(),
+        );
+        ensure!(!hwnd.is_null(), "Could not create the search window");
+        for (attribute, value) in [
+            (DWMWA_USE_IMMERSIVE_DARK_MODE, 1),
+            (DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND),
+        ] {
+            DwmSetWindowAttribute(hwnd, attribute as u32, (&value as *const i32).cast(), 4);
+        }
+        let canvas = Canvas::new(hwnd, dpi);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, canvas.dc as isize);
+        let edit = CreateWindowExW(
+            0,
+            w!("EDIT"),
+            null(),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL as u32,
+            s(64),
+            s(16),
+            s(EMPTY_EDIT_WIDTH),
+            s(26),
+            hwnd,
+            1usize as HMENU,
+            instance,
+            null(),
+        );
+        ensure!(!edit.is_null(), "Could not create the search field");
+        SendMessageW(edit, WM_SETFONT, canvas.fonts[3] as usize, 1);
+        SendMessageW(
+            edit,
+            EM_SETMARGINS,
+            (EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize,
+            0,
+        );
+        SendMessageW(edit, EM_LIMITTEXT, 1024, 0);
+        paint::install(edit);
+        let tray = Tray::attach(hwnd);
+        let window = hwnd as usize;
+        let (queries, requests) = mpsc::channel();
+        let (replies, pages) = mpsc::channel();
+        let (art, fetch) = mpsc::channel();
+        let (bitmaps, images) = mpsc::channel();
+        std::thread::spawn(move || load_icons(window, fetch, bitmaps));
+        let worker = std::thread::spawn(move || {
+            if let Err(e) = engine(window, requests, replies.clone()) {
+                let _ = replies.send(Err(e));
+                PostMessageW(window as HWND, COMPLETE, 0, 0);
+            }
+        });
+        let history = History::load(&home);
+        let mut view = View {
+            binding: tray.binding,
+            history_error: history.is_err(),
+            history: Arc::new(history.unwrap_or_default()),
+            ..View::default()
+        };
+        canvas.draw(&view);
+        paint::hint(edit, &view);
+        if !background {
+            present(hwnd, &canvas, &view);
+        }
+        PostMessageW(hwnd, EDITED, 0, 0);
+        if tray.binding.is_none() && !background {
+            MessageBoxW(
+                hwnd,
+                w!(
+                    "Both Ctrl+Shift+Space and Ctrl+Alt+F are in use. You can still open Needle from the tray icon."
+                ),
+                w!("Needle"),
+                MB_ICONINFORMATION,
+            );
+        }
+        let mut msg = MSG::default();
+        let mut height = HEADER;
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            match msg.message {
+                WM_HOTKEY if msg.wParam == HOTKEY as usize => {
+                    if IsWindowVisible(hwnd) != 0 && GetForegroundWindow() == hwnd {
+                        dismiss(hwnd);
+                    } else {
+                        present(hwnd, &canvas, &view);
+                    }
+                }
+                HIDE => {
+                    if GetForegroundWindow() != hwnd {
+                        dismiss(hwnd);
+                    }
+                }
+                SHOW => present(hwnd, &canvas, &view),
+                CHOOSE_FILTER => {
+                    if IsWindowVisible(hwnd) == 0 {
+                        present(hwnd, &canvas, &view);
+                    }
+                    if let Some((query, caret)) = native::filter_menu(hwnd, &view.input, s(HEADER))
+                    {
+                        SetWindowTextW(edit, wide(&query).as_ptr());
+                        SetFocus(edit);
+                        SendMessageW(edit, EM_SETSEL, caret, caret as isize);
+                    }
+                }
+                MENU => match tray.menu(&view) {
+                    OPEN => present(hwnd, &canvas, &view),
+                    FILTER_MENU => {
+                        PostMessageW(hwnd, CHOOSE_FILTER, 0, 0);
+                    }
+                    FAVORITE => view.toggle_favorite(hwnd),
+                    CLEAR_RECENT => {
+                        if MessageBoxW(
+                            hwnd,
+                            w!(
+                                "Clear recent items and learned rankings? Your favorites will stay."
+                            ),
+                            w!("Needle"),
+                            MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
+                        ) == IDYES
+                        {
+                            Arc::make_mut(&mut view.history).clear_recent();
+                            view.save_history();
+                            PostMessageW(hwnd, EDITED, 0, 0);
+                        }
+                    }
+                    QUIT => {
+                        DestroyWindow(hwnd);
+                        continue;
+                    }
+                    REFRESH if view.refresh.is_none() => {
+                        match Command::new(std::env::current_exe()?)
+                            .arg("refresh")
+                            .spawn()
+                        {
+                            Ok(child) => {
+                                view.refresh = Some(child);
+                                SetTimer(hwnd, 1, 1000, None);
+                            }
+                            Err(_) => view.notice = "Could not start the indexer.".into(),
+                        }
+                    }
+                    _ => {}
+                },
+                EDITED => {
+                    let input = read_query(edit);
+                    if input.is_empty() != view.input.is_empty() {
+                        let width = if input.is_empty() {
+                            EMPTY_EDIT_WIDTH
+                        } else {
+                            W - 123
+                        };
+                        SetWindowPos(
+                            edit,
+                            null_mut(),
+                            0,
+                            0,
+                            s(width),
+                            s(26),
+                            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER,
+                        );
+                    }
+                    view.input = input;
+                    view.pending = true;
+                    view.notice.clear();
+                    if view.input.is_empty() && !view.page.query.is_empty() {
+                        view.page.hits.clear();
+                        view.icons.clear();
+                    }
+                    if queries
+                        .send(Request {
+                            term: view.input.clone(),
+                            history: view.history.clone(),
+                        })
+                        .is_err()
+                    {
+                        view.notice = "Index unavailable. Reopen Needle.".into();
+                    }
+                }
+                COMPLETE => {
+                    while let Ok(reply) = pages.try_recv() {
+                        match reply {
+                            Ok(page) if page.query == view.input => {
+                                if !page.query.is_empty() {
+                                    view.last_elapsed = page.elapsed;
+                                }
+                                view.page = page;
+                                view.pending = false;
+                                view.move_to(0);
+                                view.notice.clear();
+                                view.generation += 1;
+                                view.icons.clear();
+                                view.icon_range = 0..0;
+                            }
+                            Err(e) => {
+                                view.notice = format!("{e:#}");
+                                view.pending = false;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                ICONS => {
+                    while let Ok((generation, icons)) = images.try_recv() {
+                        if generation == view.generation {
+                            view.icons = icons;
+                        }
+                    }
+                }
+                WM_KEYDOWN => {
+                    let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
+                    let shift = GetKeyState(VK_SHIFT as i32) < 0;
+                    match msg.wParam as u16 {
+                        VK_ESCAPE => dismiss(hwnd),
+                        VK_D if ctrl && GetKeyState(VK_MENU as i32) >= 0 => {
+                            if msg.lParam & (1 << 30) == 0 {
+                                view.toggle_favorite(hwnd)
+                            }
+                        }
+                        VK_F1 => {
+                            PostMessageW(hwnd, CHOOSE_FILTER, 0, 0);
+                        }
+                        VK_UP => view.move_to(view.selected.saturating_sub(1)),
+                        VK_DOWN => view.move_to(view.selected + 1),
+                        VK_RETURN => view.open(
+                            hwnd,
+                            if ctrl && shift {
+                                Action::Terminal
+                            } else if ctrl {
+                                Action::Reveal
+                            } else {
+                                Action::Launch
+                            },
+                        ),
+                        VK_TAB => {
+                            if let Some(name) = view.completion() {
+                                SetWindowTextW(edit, wide(&name).as_ptr());
+                                SendMessageW(edit, EM_SETSEL, name.encode_utf16().count(), -1);
+                            }
+                        }
+                        VK_A if ctrl => {
+                            SendMessageW(edit, EM_SETSEL, 0, -1);
+                        }
+                        _ => {
+                            TranslateMessage(&msg);
+                            DispatchMessageW(&msg);
+                            continue;
+                        }
+                    }
+                }
+                WM_MOUSEWHEEL => {
+                    if ((msg.wParam >> 16) as i16) < 0 {
+                        view.move_to(view.selected + 1);
+                    } else {
+                        view.move_to(view.selected.saturating_sub(1));
+                    }
+                }
+                WM_MOUSEMOVE if msg.hwnd == hwnd => {
+                    if !view.hover(pointer_position(msg.lParam, dpi)) {
+                        continue;
+                    }
+                }
+                WM_MOUSEMOVE if msg.hwnd == edit => {
+                    view.pointer = None;
+                    DispatchMessageW(&msg);
+                    continue;
+                }
+                WM_LBUTTONDOWN if msg.hwnd == hwnd => {
+                    let (x, y) = pointer_position(msg.lParam, dpi);
+                    if y < HEADER && x > W - 58 {
+                        PostMessageW(hwnd, MENU, 0, 0);
+                    } else if y < HEADER && x < 60 {
+                        PostMessageW(hwnd, CHOOSE_FILTER, 0, 0);
+                    } else if let Some(n) = view.row_at((x, y)) {
+                        let action = if (STAR..STAR + 41).contains(&x)
+                            && (n == view.selected || view.history.is_favorite(&view.page.hits[n]))
+                        {
+                            None
+                        } else if n == view.selected && (W - 105..W - 64).contains(&x) {
+                            Some(Action::Reveal)
+                        } else if n == view.selected && (W - 59..W - 17).contains(&x) {
+                            Some(Action::Terminal)
+                        } else {
+                            Some(Action::Launch)
+                        };
+                        view.move_to(n);
+                        if let Some(action) = action {
+                            view.open(hwnd, action);
+                        } else {
+                            view.toggle_favorite(hwnd);
+                        }
+                    } else {
+                        SetFocus(edit);
+                    }
+                }
+                WM_TIMER if msg.wParam == 1 => {
+                    if let Some(child) = &mut view.refresh
+                        && let Ok(Some(status)) = child.try_wait()
+                    {
+                        KillTimer(hwnd, 1);
+                        view.refresh = None;
+                        if status.success() {
+                            PostMessageW(hwnd, EDITED, 0, 0);
+                        } else {
+                            view.notice =
+                                "Refresh failed. The previous index is still available.".into();
+                        }
+                    }
+                }
+                m if m != 0 && m == tray.restarted => tray.restore(),
+                _ => {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                    continue;
+                }
+            }
+            view.request_icons(&art);
+            canvas.draw(&view);
+            if height != view.height() {
+                height = view.height();
+                SetWindowPos(
+                    hwnd,
+                    null_mut(),
+                    0,
+                    0,
+                    s(W),
+                    s(height),
+                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            paint::hint(edit, &view);
+            InvalidateRect(hwnd, null(), 0);
+        }
+        drop(tray);
+        drop(queries);
+        drop(art);
+        worker
+            .join()
+            .map_err(|_| anyhow::anyhow!("Search thread failed"))?;
+    }
+    Ok(())
+}
+fn main() {
+    if std::env::args().nth(1).as_deref() == Some("refresh") {
+        if needle::cli().is_err() {
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Err(err) = run() {
+        // SAFETY: both wide strings remain valid through the call.
+        unsafe {
+            MessageBoxW(
+                null_mut(),
+                wide(&format!("{err:#}")).as_ptr(),
+                w!("Needle"),
+                MB_ICONERROR,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn home_paints_a_gold_star_for_the_selected_favorite() {
+        let mut view = results();
+        view.input.clear();
+        Arc::make_mut(&mut view.history).toggle(&view.page.hits[0]);
+        let canvas = Canvas::new(null_mut(), 120);
+        canvas.draw(&view);
+        let gold = (canvas.s(STAR)..canvas.s(STAR + 38))
+            .flat_map(|x| (canvas.s(BODY)..canvas.s(BODY + ROW)).map(move |y| (x, y)))
+            .filter(|&(x, y)| unsafe { GetPixel(canvas.dc, x, y) == rgb(0xFFCE62) })
+            .count();
+        assert!(
+            gold > 30,
+            "Expected a filled star, found {gold} gold pixels"
+        );
+    }
+
+    fn results() -> View {
+        let mut view = View {
+            input: "path".into(),
+            ..View::default()
+        };
+        view.page.hits = (0..10)
+            .map(|i| (PathBuf::from(format!(r"C:\Root{i}\Path {i}")), true))
+            .collect();
+        view
+    }
+
+    #[test]
+    fn tab_preserves_search_filters() {
+        let mut view = results();
+        for (input, want) in [
+            ("!pa", "!Path 0"),
+            ("! pa", "! Path 0"),
+            ("folder:Pa", "folder:Path 0"),
+            ("doc:pa", "doc:Path 0"),
+            ("ext:txt pa", "ext:txt Path 0"),
+            ("*.pdf pa", "*.pdf Path 0"),
+            ("fav:pa", "fav:Path 0"),
+            ("recent: ! pa", "recent: ! Path 0"),
+        ] {
+            view.input = input.into();
+            assert_eq!(view.completion().as_deref(), Some(want));
+        }
+        view.input = "!".into();
+        assert!(view.completion().is_none());
+    }
+
+    #[test]
+    fn home_supports_mouse_selection_and_loads_only_nearby_icons() {
+        let mut view = results();
+        view.input.clear();
+        assert_eq!(view.height(), H);
+        assert!(view.hover((STAR + 20, BODY + ROW + 10)));
+        assert_eq!(view.selected, 1);
+        assert!(view.completion().is_none());
+        view.page.hits = view.page.hits.into_iter().cycle().take(120).collect();
+        let (art, fetch) = mpsc::channel();
+        view.request_icons(&art);
+        assert_eq!(fetch.try_recv().unwrap().1.len(), 2 * VISIBLE);
+        view.move_to(55);
+        view.request_icons(&art);
+        assert_eq!(fetch.try_recv().unwrap().1.len(), 3 * VISIBLE);
+        assert!(view.icon_range.contains(&view.selected));
+        view.move_to(56);
+        view.request_icons(&art);
+        assert!(fetch.try_recv().is_err());
+    }
+
+    #[test]
+    fn moving_from_fourth_to_second_selects_the_hovered_path() {
+        let mut view = results();
+        view.move_to(3);
+        let second = (158, BODY + ROW + 32);
+        assert!(view.hover(second));
+        assert_eq!(view.selected, 1);
+        assert_eq!(view.completion().as_deref(), Some("Path 1"));
+        assert_eq!(
+            view.page.hits[view.selected].0,
+            PathBuf::from(r"C:\Root1\Path 1")
+        );
+        assert!(!view.hover((W - 43, second.1)));
+        // A keyboard or scroll change remains in effect through a stationary mouse event.
+        view.move_to(4);
+        assert!(!view.hover((W - 43, second.1)));
+        assert_eq!(view.selected, 4);
+        assert!(view.hover((W - 42, second.1)));
+        assert_eq!(view.selected, 1);
+    }
+
+    #[test]
+    fn hover_respects_scroll_offset_scale_and_list_bounds() {
+        let mut view = results();
+        view.move_to(9);
+        assert_eq!(view.top, 4);
+        for dpi in [96, 120, 144, 192] {
+            let point = pointer_position(
+                ((scale(BODY + ROW + 20, dpi) as isize) << 16) | scale(80, dpi) as isize,
+                dpi,
+            );
+            assert_eq!(view.row_at(point), Some(5));
+        }
+        assert!(view.hover((80, BODY + ROW + 20)));
+        assert_eq!(view.selected, 5);
+        for point in [
+            (100, HEADER - 1),
+            (100, BODY - 1),
+            (W - 6, BODY + 5),
+            (100, H - 5),
+        ] {
+            assert!(!view.hover(point));
+        }
+        view.pending = true;
+        assert!(!view.hover((80, BODY + 5)));
+        view.pending = false;
+        view.notice = "Unavailable".into();
+        assert!(!view.hover((80, BODY + 10)));
+        assert_eq!(view.selected, 5);
+    }
+}

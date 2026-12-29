@@ -1,0 +1,383 @@
+use super::*;
+use std::cell::RefCell;
+use windows_sys::Win32::UI::Controls::EM_GETSEL;
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+
+pub const BG: u32 = 0x1B2030;
+pub const TEXT: u32 = 0xF3F5FA;
+const MUTED: u32 = 0xA6ADBD;
+const ACTIVE: u32 = 0x2B3140;
+const ACCENT: u32 = 0x4CC2FF;
+const LINE: u32 = 0x313747;
+
+thread_local! {
+    static HINT:RefCell<String>=const {RefCell::new(String::new())};
+}
+
+pub fn hint(edit: HWND, view: &View) {
+    let (scope, body) = Scope::split(&view.input);
+    let text = if view.input.is_empty() {
+        "Search files, folders, and apps   ·   F1 filters".to_owned()
+    } else if scope != Scope::All && body.is_empty() {
+        if scope == Scope::Favorites {
+            "  ·  Favorites".to_owned()
+        } else {
+            "  ·  Recent items".to_owned()
+        }
+    } else if let Some((filter, rest)) = filters::split(body)
+        && rest.is_empty()
+    {
+        if filter.kind == filters::Kind::Extension {
+            "pdf;docx report".to_owned()
+        } else {
+            format!("  ·  {} only", filter.label)
+        }
+    } else {
+        view.completion()
+            .and_then(|name| name.get(view.input.trim_start().len()..).map(String::from))
+            .unwrap_or_default()
+    };
+    HINT.with(|s| {
+        *s.borrow_mut() = text;
+    });
+    unsafe {
+        InvalidateRect(edit, null(), 1);
+    }
+}
+
+pub fn install(edit: HWND) {
+    unsafe {
+        SetWindowSubclass(edit, Some(edit_proc), 1, 0);
+    }
+}
+
+// Draw a suggestion after the native caret. Its text never enters the query until Tab.
+unsafe extern "system" fn edit_proc(
+    edit: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    unsafe {
+        let result = DefSubclassProc(edit, msg, wp, lp);
+        if msg != WM_PAINT && msg != WM_PRINTCLIENT {
+            return result;
+        }
+        HINT.with(|cell| {
+            let text = cell.borrow();
+            if text.is_empty() {
+                return;
+            }
+            let length = GetWindowTextLengthW(edit);
+            let selection = SendMessageW(edit, EM_GETSEL, 0, 0) as u32;
+            if length > 0
+                && ((selection & 65535) as i32 != length || (selection >> 16) as i32 != length)
+            {
+                return;
+            }
+            let dc = if msg == WM_PRINTCLIENT {
+                wp as HDC
+            } else {
+                GetDC(edit)
+            };
+            if dc.is_null() {
+                return;
+            }
+            let saved = SaveDC(dc);
+            SelectObject(dc, SendMessageW(edit, WM_GETFONT, 0, 0) as HFONT);
+            let mut rect = RECT::default();
+            GetClientRect(edit, &mut rect);
+            let mut size = SIZE::default();
+            let mut entered = vec![0u16; length as usize + 1];
+            GetWindowTextW(edit, entered.as_mut_ptr(), length + 1);
+            GetTextExtentPoint32W(dc, entered.as_ptr(), length, &mut size);
+            rect.left = size.cx + 2;
+            if rect.left < rect.right {
+                SetBkMode(dc, TRANSPARENT as i32);
+                SetTextColor(dc, rgb(if length == 0 { 0x9CA7BA } else { 0x969EAF }));
+                DrawTextW(
+                    dc,
+                    wide(&text).as_ptr(),
+                    -1,
+                    &mut rect,
+                    DT_LEFT | DT_SINGLELINE | DT_TOP | DT_NOPREFIX | DT_END_ELLIPSIS,
+                );
+            }
+            RestoreDC(dc, saved);
+            if msg == WM_PAINT {
+                ReleaseDC(edit, dc);
+            }
+        });
+        result
+    }
+}
+
+fn subtitle(hit: &Hit) -> String {
+    let (path, directory) = hit;
+    if !directory && is_link(path) {
+        return if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("url"))
+        {
+            "Internet shortcut".into()
+        } else {
+            "Application shortcut".into()
+        };
+    }
+    path.parent().unwrap_or(path).to_string_lossy().into_owned()
+}
+
+// Double-buffer the list in a memory DC. Only the search box is a child control.
+pub struct Canvas {
+    pub dc: HDC,
+    bitmap: HBITMAP,
+    previous: HGDIOBJ,
+    pub fonts: [HFONT; 6],
+    dpi: i32,
+}
+impl Canvas {
+    pub fn s(&self, n: i32) -> i32 {
+        scale(n, self.dpi)
+    }
+    pub fn new(hwnd: HWND, dpi: i32) -> Self {
+        // SAFETY: every created GDI object is owned until the matching Drop below.
+        unsafe {
+            let screen = GetDC(hwnd);
+            let dc = CreateCompatibleDC(screen);
+            let bitmap = CreateCompatibleBitmap(screen, scale(W, dpi), scale(H, dpi));
+            ReleaseDC(hwnd, screen);
+            let previous = SelectObject(dc, bitmap);
+            SetBkMode(dc, TRANSPARENT as i32);
+            let fonts = [
+                (13, 400),
+                (14, 600),
+                (16, 600),
+                (18, 400),
+                (19, 400),
+                (16, 400),
+            ]
+            .map(|(size, weight)| {
+                let face = if size == 19 {
+                    w!("Segoe Fluent Icons")
+                } else {
+                    w!("Segoe UI")
+                };
+                CreateFontW(
+                    -scale(size, dpi),
+                    0,
+                    0,
+                    0,
+                    weight,
+                    0,
+                    0,
+                    0,
+                    DEFAULT_CHARSET as u32,
+                    0,
+                    0,
+                    CLEARTYPE_QUALITY as u32,
+                    0,
+                    face,
+                )
+            });
+            Self {
+                dc,
+                bitmap,
+                previous,
+                fonts,
+                dpi,
+            }
+        }
+    }
+    fn rect(&self, x: i32, y: i32, r: i32, b: i32) -> RECT {
+        RECT {
+            left: self.s(x),
+            top: self.s(y),
+            right: self.s(r),
+            bottom: self.s(b),
+        }
+    }
+    fn fill(&self, coords: [i32; 4], color: u32) {
+        let [x, y, r, b] = coords;
+        // SAFETY: DC and stock brush are valid for the duration of the draw.
+        unsafe {
+            SetDCBrushColor(self.dc, rgb(color));
+            FillRect(self.dc, &self.rect(x, y, r, b), GetStockObject(DC_BRUSH));
+        }
+    }
+    fn text(&self, coords: [i32; 4], content: &str, font: usize, color: u32, flags: u32) {
+        let [x, y, r, b] = coords;
+        let mut rect = self.rect(x, y, r, b);
+        let mut buf = wide(content);
+        let len = (buf.len() - 1) as i32;
+        buf.extend([0; 4]);
+        // SAFETY: text and rectangle are local. Fonts belong to this canvas.
+        unsafe {
+            let prior = SelectObject(self.dc, self.fonts[font]);
+            SetTextColor(self.dc, rgb(color));
+            DrawTextW(
+                self.dc,
+                buf.as_ptr(),
+                len,
+                &mut rect,
+                DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | flags,
+            );
+            SelectObject(self.dc, prior);
+        }
+    }
+
+    fn rounded(&self, rect: [i32; 4], radius: i32, color: u32) {
+        let [x, y, r, b] = rect;
+        unsafe {
+            let old = SelectObject(self.dc, GetStockObject(DC_BRUSH));
+            let pen = SelectObject(self.dc, GetStockObject(NULL_PEN));
+            SetDCBrushColor(self.dc, rgb(color));
+            RoundRect(
+                self.dc,
+                self.s(x),
+                self.s(y),
+                self.s(r),
+                self.s(b),
+                self.s(radius),
+                self.s(radius),
+            );
+            SelectObject(self.dc, old);
+            SelectObject(self.dc, pen);
+        }
+    }
+
+    pub fn draw(&self, view: &View) {
+        let page = &view.page;
+        self.fill([0, 0, W, H], LINE);
+        self.fill([1, 1, W - 1, view.height() - 1], BG);
+        self.text([18, 0, 60, HEADER], "\u{E721}", 4, 0xD1D8E6, DT_CENTER);
+        self.text([W - 53, 0, W - 11, HEADER], "\u{E712}", 4, MUTED, DT_CENTER);
+        if view.input.is_empty() {
+            self.text(
+                [W - 199, 0, W - 61, HEADER],
+                view.binding.unwrap_or("Tray only"),
+                0,
+                MUTED,
+                DT_RIGHT,
+            );
+        }
+        if view.height() == HEADER {
+            return;
+        }
+        self.fill([1, HEADER - 1, W - 1, HEADER], LINE);
+        if let Some(label) = view.status() {
+            self.text(
+                [26, BODY, W - 20, BODY + ROW],
+                label,
+                5,
+                MUTED,
+                DT_END_ELLIPSIS,
+            );
+            return;
+        }
+        for (i, hit) in page.hits.iter().enumerate().skip(view.top).take(VISIBLE) {
+            let y = BODY + (i - view.top) as i32 * ROW;
+            let active = i == view.selected;
+            let (path, dir) = hit;
+            if active {
+                self.rounded([12, y, W - 14, y + ROW - 1], 9, ACTIVE);
+                self.rounded([13, y + 15, 17, y + ROW - 14], 4, ACCENT);
+            }
+            let icon = view
+                .icons
+                .get(i - view.icon_range.start)
+                .map(Icon::get)
+                .unwrap_or(null_mut());
+            if icon.is_null() {
+                self.text(
+                    [22, y, 56, y + ROW],
+                    if *dir { "\u{E8B7}" } else { "\u{E7C3}" },
+                    4,
+                    if *dir { 0xF1CB71 } else { MUTED },
+                    DT_CENTER,
+                );
+            } else {
+                unsafe {
+                    DrawIconEx(
+                        self.dc,
+                        self.s(28),
+                        self.s(y + 16),
+                        icon,
+                        self.s(22),
+                        self.s(22),
+                        0,
+                        null_mut(),
+                        DI_NORMAL,
+                    );
+                }
+            }
+            let favorite = view.history.is_favorite(hit);
+            let right = if active || favorite {
+                STAR - 10
+            } else {
+                W - 32
+            };
+            self.text(
+                [65, y + 5, right, y + 30],
+                &display_name(path, *dir),
+                if active { 2 } else { 5 },
+                TEXT,
+                DT_END_ELLIPSIS,
+            );
+            let mut detail = subtitle(hit);
+            if view.input.trim().is_empty() {
+                detail.insert_str(
+                    0,
+                    if favorite {
+                        "Favorite   ·   "
+                    } else {
+                        "Recent   ·   "
+                    },
+                );
+            }
+            self.text(
+                [65, y + 28, right, y + 47],
+                &detail,
+                0,
+                MUTED,
+                DT_PATH_ELLIPSIS,
+            );
+            if active || favorite {
+                self.text(
+                    [STAR, y, STAR + 38, y + ROW],
+                    if favorite { "\u{E735}" } else { "\u{E734}" },
+                    4,
+                    if favorite { 0xFFCE62 } else { TEXT },
+                    DT_CENTER,
+                );
+            }
+            if active {
+                for (a, icon) in [(W - 105, "\u{E838}"), (W - 59, "\u{E756}")] {
+                    self.text([a, y, a + 38, y + ROW], icon, 4, TEXT, DT_CENTER);
+                }
+            }
+        }
+        if page.hits.len() > VISIBLE {
+            let track = VISIBLE as i32 * ROW - 4;
+            let height = (track * VISIBLE as i32 / page.hits.len() as i32).max(12);
+            let y = BODY
+                + 1
+                + ((track - height) * view.top as i32) / (page.hits.len() - VISIBLE) as i32;
+            self.rounded([W - 8, y, W - 5, y + height], 3, 0x828DA3);
+        }
+    }
+}
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        // SAFETY: the edit and parent windows have been destroyed, releasing the font and DC references.
+        unsafe {
+            SelectObject(self.dc, self.previous);
+            DeleteObject(self.bitmap);
+            DeleteDC(self.dc);
+            for f in self.fonts {
+                DeleteObject(f);
+            }
+        }
+    }
+}

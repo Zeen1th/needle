@@ -1,0 +1,55 @@
+# Measuring Needle
+
+These are measurements from one Windows x64 machine with about 10.4 million indexed entries. Results depend on the query set, disk, Windows cache, number of matching paths and current load. The desktop measurements include the search engine. The historical comparison measures the CLI engine separately.
+
+## Desktop memory
+
+The release launcher ran in the background against an existing index. A test queried its process memory counters at four points. All values use MiB, where 1 MiB equals 1,048,576 bytes.
+
+| Moment | Private resident | Total resident | Private commit |
+| --- | ---: | ---: | ---: |
+| Startup | 6.47 | 19.97 | 10.55 |
+| After a search for `unity` | 8.66 | 36.09 | 14.01 |
+| After the search set | 9.82 | 155.73 | 15.41 |
+| After 52 seconds idle | 9.80 | 39.40 | 14.97 |
+
+**Why can two memory numbers look so different?** The private working set counts resident pages unique to the process. The total working set includes the private portion plus resident shareable pages, including memory-mapped index data and libraries. Private commit measures private committed memory, which can include pages outside RAM. These columns overlap. Do not add them.
+
+The process peaked at 156.38 MiB of total working set during the run. A simple name search can touch only a small range of the index. Searches with few results may scan most of the lowercase name stream. The launcher releases the index mapping after about 45–50 seconds without a query. This lowers the resident total at the cost of reopening the mapping next time.
+
+To reproduce, build an index, quit the tray app and run `.\tools\Test-Desktop.ps1 -MeasureIdle` from the project folder. The test uses a hidden window, the [24 fixed queries](tools/queries.txt) and two follow-ups after the first search. It samples the launcher, excluding the test harness, indexer and system file cache. The tray times the engine's last query separately from icon loading and painting.
+
+## Earlier engine comparison with Everything
+
+This historical run measured time from sending a query to receiving up to ten full paths. It used one warm-up round and ten timed rounds of 24 queries per engine. The Python client randomized query and engine order. Needle ran in a persistent child process over standard I/O. Everything 1.4.1.1028 used its local SDK. Both applications were already running for the timed requests.
+
+| Mode | Median | 95th percentile | Working set after queries | Private commit |
+| --- | ---: | ---: | ---: | ---: |
+| Needle live engine | 0.84 ms | 5.34 ms | 122.00 MiB | 3.25 MiB |
+| Everything during live run | 41.35 ms | 49.08 ms | 687.08 MiB | 739.17 MiB |
+| Needle snapshot with full counts | 4.66 ms | 6.57 ms | 130.82 MiB | 1.68 MiB |
+| Everything during full-count run | 41.40 ms | 49.56 ms | 687.04 MiB | 739.17 MiB |
+
+The live engine can stop at ten valid paths. Everything also supplies a total and sorts by name. Counting every matching entry in Needle's base snapshot reduces this difference. Ranking, index coverage, IPC and query semantics still differ. The table excludes UI rendering, startup, the Python client, the PowerToys host and the Everything service. It describes this specific workload.
+
+### Coverage and indexing
+
+| Measurement | Observed |
+| --- | ---: |
+| Everything entries during live run | 10,578,430 |
+| Needle base entries | 10,375,010 |
+| Distinct lowercase names | 3,264,966 |
+| Searchable name stream | 113.2 MiB |
+| Total on-disk index | 492.9 MiB |
+| Warm rebuild time | 106.0 seconds |
+| Peak rebuild process working set | 38.8 MiB |
+
+The initial walk took about four minutes. A warm rebuild merged 21 sorted batches. The scanner skipped 142 reads or entries. One inaccessible folder can hide many descendants. The index sizes differed by 203,420 entries. Only six of the 24 queries had equal counts. Index size alone cannot establish recall.
+
+### Run your own comparison
+
+1. Build the release binaries, create an index and close the standalone launcher to isolate the CLI.
+2. Start the Everything desktop app and wait for its database to load. The comparison needs 64-bit Python and `Everything2_x64.dll`. The default DLL path is under the per-user Everything plugin for PowerToys Run. The plugin itself does not need to be enabled.
+3. Run `.\tools\Compare.ps1 -Rounds 10`. The [Python client](tools/compare.py) also accepts `--sdk`, `--pid`, `--exe` and `--out` for custom locations.
+
+The script writes `bench-results/live.json` and `bench-results/count.json`, replacing previous reports. Reports include the fixed queries, counts, per-query timing summaries and memory samples. Returned paths are checked in memory and omitted from reports. The repository excludes local results.

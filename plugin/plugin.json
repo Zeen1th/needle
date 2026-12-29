@@ -1,0 +1,12 @@
+{
+  "ID": "85C521AA8416495DB335873F9421500B",
+  "ActionKeyword": "ns",
+  "IsGlobal": false,
+  "Name": "Needle",
+  "Author": "Needle",
+  "Version": "0.1.0",
+  "Language": "csharp",
+  "ExecuteFileName": "Needle.PowerToys.dll",
+  "IcoPathDark": "needle.png",
+  "IcoPathLight": "needle.png"
+}

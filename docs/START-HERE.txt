@@ -1,0 +1,29 @@
+Needle for Windows x64
+https://github.com/Zeen1th/needle
+
+1. Extract the whole ZIP to a folder you want to keep.
+2. Open PowerShell in that folder. Choose one of these examples.
+
+   Index your user folder
+   .\needle.exe index "$HOME"
+
+   Index two folders instead
+   .\needle.exe index "C:\Projects" "D:\Photos"
+
+   Use existing folders that do not overlap. Wait for "Ready".
+   Indexing entire drives may take several minutes and additional disk space.
+
+3. Open Needle Search.exe. Type a name and press Enter.
+   Ctrl+Shift+Space toggles the launcher. If that shortcut is busy,
+   try Ctrl+Alt+F or use the notification area icon.
+
+Try ! projects to search folders, ext:pdf report for PDFs, or F1 for filters.
+Ctrl+D stars a result. Clear the search box for favorites and recent items.
+
+The desktop launcher remembers opened items and their queries locally.
+Use the three-dot menu to clear recent items, rebuild the index or quit.
+The index and preferences are in %LOCALAPPDATA%\NeedleSearch by default.
+Indexing again replaces the set of folders. Quit Needle before changing roots.
+
+Full guide, shortcuts, privacy and troubleshooting
+https://github.com/Zeen1th/needle#readme
