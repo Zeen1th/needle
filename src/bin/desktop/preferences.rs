@@ -51,6 +51,12 @@ pub struct Preferences {
     pub shortcut: Shortcut,
     pub automatic: bool,
     pub remember: bool,
+    pub light: bool,
+    pub fuzzy: bool,
+    pub clipboard: bool,
+    pub check_updates: bool,
+    pub aliases: String,
+    pub commands: String,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -58,6 +64,12 @@ impl Default for Preferences {
             shortcut: PRIMARY,
             automatic: true,
             remember: true,
+            light: false,
+            fuzzy: true,
+            clipboard: false,
+            check_updates: false,
+            aliases: String::new(),
+            commands: String::new(),
         }
     }
 }
@@ -173,7 +185,12 @@ pub fn indexer(locations: Option<&Locations>) -> Result<Child> {
         loc.validate()?;
         cmd.arg("index").args(&loc.roots);
         for dir in &loc.excluded {
-            cmd.arg("--exclude").arg(dir);
+            cmd.arg(if dir.is_absolute() {
+                "--exclude"
+            } else {
+                "--ignore"
+            })
+            .arg(dir);
         }
     } else {
         cmd.arg("refresh");

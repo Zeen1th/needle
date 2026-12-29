@@ -17,7 +17,7 @@ thread_local! {
 pub fn hint(edit: HWND, view: &View) {
     let (scope, body) = Scope::split(&view.input);
     let text = if view.input.is_empty() {
-        "Search files, folders, and apps   ·   F1 filters".to_owned()
+        "Search files and apps   ·   F1 filters   ·   ? tools".to_owned()
     } else if scope != Scope::All && body.is_empty() {
         if scope == Scope::Favorites {
             "  ·  Favorites".to_owned()
@@ -276,6 +276,37 @@ impl Canvas {
             );
             return;
         }
+        for (i, tool) in view.tools.iter().enumerate().skip(view.top).take(VISIBLE) {
+            let y = BODY + (i - view.top) as i32 * ROW;
+            if i == view.selected {
+                self.rounded([12, y, W - 14, y + ROW - 1], 9, ACTIVE);
+                self.rounded([13, y + 15, 17, y + ROW - 14], 4, ACCENT);
+            }
+            self.text([22, y, 56, y + ROW], tool.icon, 4, ACCENT, DT_CENTER);
+            self.text(
+                [65, y + 5, W - 70, y + 30],
+                &tool.title,
+                2,
+                TEXT,
+                DT_END_ELLIPSIS,
+            );
+            self.text(
+                [65, y + 28, W - 40, y + 47],
+                &tool.detail,
+                0,
+                MUTED,
+                DT_END_ELLIPSIS,
+            );
+            if i == view.selected {
+                self.text(
+                    [W - 65, y, W - 22, y + ROW],
+                    "\u{E751}",
+                    4,
+                    MUTED,
+                    DT_CENTER,
+                );
+            }
+        }
         for (i, hit) in page.hits.iter().enumerate().skip(view.top).take(VISIBLE) {
             let y = BODY + (i - view.top) as i32 * ROW;
             let active = i == view.selected;
@@ -326,6 +357,13 @@ impl Canvas {
                 DT_END_ELLIPSIS,
             );
             let mut detail = subtitle(hit);
+            if page.similar
+                && !display_name(path, *dir)
+                    .to_lowercase()
+                    .contains(&view.input.trim().to_lowercase())
+            {
+                detail.insert_str(0, "Similar name   ·   ");
+            }
             if view.input.trim().is_empty() {
                 detail.insert_str(
                     0,
@@ -358,12 +396,10 @@ impl Canvas {
                 }
             }
         }
-        if page.hits.len() > VISIBLE {
+        if view.len() > VISIBLE {
             let track = VISIBLE as i32 * ROW - 4;
-            let height = (track * VISIBLE as i32 / page.hits.len() as i32).max(12);
-            let y = BODY
-                + 1
-                + ((track - height) * view.top as i32) / (page.hits.len() - VISIBLE) as i32;
+            let height = (track * VISIBLE as i32 / view.len() as i32).max(12);
+            let y = BODY + 1 + ((track - height) * view.top as i32) / (view.len() - VISIBLE) as i32;
             self.rounded([W - 8, y, W - 5, y + height], 3, 0x828DA3);
         }
     }

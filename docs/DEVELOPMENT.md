@@ -29,7 +29,7 @@ The default suite covers the index, live changes, filtering, ranking, favorites,
 .\tools\Test-Desktop.ps1 -MeasureIdle
 ```
 
-The first test samples a real configured index with [fixed queries](../tools/queries.txt), checks the registered shortcut and verifies that a duplicate instance exits. The optional idle sample waits 52 seconds. The other test builds a temporary index with two tiny generated test apps, opens one, then checks ranking, starring and restart behavior. It uses a temporary data folder. To run only that test without indexing your files, use the following command.
+The first test samples a real configured index with [fixed queries](../tools/queries.txt), checks the registered shortcut and verifies that a duplicate instance exits. The optional idle sample waits 52 seconds before exercising the new tools and filters. Use a current index with size and date data for this test. Run a refresh first when upgrading. The other test builds a temporary index with two tiny generated test apps, opens one, then checks ranking, starring and restart behavior. It uses a temporary data folder. To run only that test without indexing your files, use the following command.
 
 ```powershell
 cargo test --release --locked --test personal_desktop opens_a_test_stub -- --ignored --nocapture
@@ -49,6 +49,8 @@ The data directory defaults to `%LOCALAPPDATA%\NeedleSearch`. See [the CLI guide
 
 | File | Purpose |
 | --- | --- |
+| `attrs` | Size and modification time in hit order. Each 12-byte record stores a u64 byte count or directory sentinel and a u32 Unix timestamp in seconds. Only filtered queries touch these pages. |
+| `last-update-check` | Timestamp marker for the opt-in GitHub check |
 | `CURRENT` | Name of the published `gen-<number>` directory |
 | `building.lock` | File lock that serializes index builders |
 | `names`, `groups`, `hits` | Searchable name bytes, occurrence ranges and row references |
@@ -65,6 +67,10 @@ A rebuild validates a new generation before replacing `CURRENT`. Existing reader
 The desktop checks every 30 seconds while running. It waits at least 90 seconds after launch, at least 60 seconds without Windows input and a hidden launcher. After a restart it schedules one catch-up pass once the index reaches five minutes old for smaller indexes, or 24 hours old at 250,000 entries and above. The age threshold avoids scanning millions of entries at each sign-in. The first setup scan counts as the current session's catch-up.
 
 If the watcher reports missed events, the age threshold can be bypassed. After a successful refresh there is a six-hour cooldown for missed-event rescans. A failed automatic attempt waits an hour before retrying. Manual refresh is available at any time unless a build is already running. A separate below-normal-priority process handles the scan and exits when done. Settings can disable automatic maintenance independently of live notifications.
+
+## Desktop tools
+
+[Tool dispatch](../src/bin/desktop/tools.rs) routes the calculator, web providers, clipboard and named commands outside file history. [Clipboard history](../src/bin/desktop/clipboard.rs) attaches a Windows listener only when enabled. [Preview](../src/bin/desktop/preview.rs) uses GDI+ on demand. The [update helper](../tools/Update.ps1) is embedded in the desktop executable. The confirmation prompt precedes the download. The helper extracts only named binaries, checks the desktop version and keeps rollback copies during replacement.
 
 ## Optional PowerToys Run adapter
 

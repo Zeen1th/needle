@@ -30,8 +30,45 @@ fn executable_order(hit: &Hit) -> (u8, usize) {
     (rank, path.len())
 }
 
+// Keep fuzzy lookups out of exact filters and the count protocol. One word,
+// one edit. The common transposition case is considered first.
+pub fn is_fuzzy_candidate(text: &str) -> bool {
+    fuzzy_word(text).is_some()
+}
+pub(crate) fn fuzzy_word(raw: &str) -> Option<String> {
+    let w = raw
+        .trim()
+        .strip_prefix('~')
+        .unwrap_or(raw.trim())
+        .trim_start();
+    ((4..=32).contains(&w.len()) && w.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .then(|| w.to_ascii_lowercase())
+}
+pub(crate) fn typo_rank(typed: &[u8], word: &[u8]) -> Option<u8> {
+    if typed.len().abs_diff(word.len()) > 1 {
+        return None;
+    }
+    let i = typed.iter().zip(word).take_while(|(a, b)| a == b).count();
+    let (a, b) = (&typed[i..], &word[i..]);
+    if a == b {
+        return Some(0);
+    }
+    if a.len() == b.len() {
+        if a.len() >= 2 && a[0] == b[1] && a[1] == b[0] && a[2..] == b[2..] {
+            return Some(1);
+        }
+        if a[1..] == b[1..] {
+            return Some(3);
+        }
+    } else if (a.len() > b.len() && a[1..] == *b) || (b.len() > a.len() && b[1..] == *a) {
+        return Some(2);
+    }
+    None
+}
+
 #[derive(Default)]
 pub(crate) struct Query {
+    conditions: crate::attributes::Conditions,
     terms: Vec<String>,
     phrase: Option<String>,
     paths: Vec<String>,
@@ -91,6 +128,17 @@ impl Query {
                 continue;
             }
             let mut word = std::mem::take(&mut part);
+            if !literal {
+                if let Some(value) = word.strip_prefix("size:") {
+                    q.set_kind(false)?;
+                    q.conditions.size(value)?;
+                    continue;
+                }
+                if let Some(value) = word.strip_prefix("modified:") {
+                    q.conditions.modified(value)?;
+                    continue;
+                }
+            }
             if !std::mem::take(&mut literal)
                 && !word.starts_with('!')
                 && let Some((filter, rest)) = filters::split(&word)
@@ -121,7 +169,12 @@ impl Query {
                 q.terms.push(word);
             }
         }
-        if q.terms.is_empty() && q.paths.is_empty() && q.ext.is_empty() && q.directory.is_none() {
+        if q.terms.is_empty()
+            && q.paths.is_empty()
+            && q.ext.is_empty()
+            && q.directory.is_none()
+            && !q.conditions.active()
+        {
             return None;
         }
         // A trailing separator by itself looks up the folder. Reconstructing
@@ -163,6 +216,13 @@ impl Query {
     }
 
     pub(crate) fn path_matches(&self, path: &Path, dir: bool) -> bool {
+        self.basic_path(path, dir)
+            && (!self.conditions.active()
+                || path
+                    .symlink_metadata()
+                    .is_ok_and(|m| self.conditions.matches(&crate::attributes::pack(&m))))
+    }
+    fn basic_path(&self, path: &Path, dir: bool) -> bool {
         if self.directory.is_some_and(|d| dir != d) {
             return false;
         }
@@ -236,8 +296,89 @@ fn ranked_ranges(data: &[u8], term: Option<&String>) -> Vec<std::ops::Range<usiz
 }
 
 impl Index {
+    /// Search only the sorted prefixes that are one edit away. No dictionary
+    /// or second in-memory name index is needed.
+    pub fn suggestions(&self, raw: &str, live: bool) -> Vec<Hit> {
+        let Some(word) = fuzzy_word(raw) else {
+            return vec![];
+        };
+        let data = &self.names[..self.info["name_bytes"].as_u64().unwrap() as usize];
+        let mut keys = HashSet::new();
+        let mut possible = Vec::new();
+        let w = word.as_bytes();
+        let mut consider = |key: &[u8]| {
+            if !keys.insert(key.to_vec()) {
+                return;
+            }
+            let rank = typo_rank(w, key).unwrap();
+            let mut i = lower_bound(data, key);
+            for _ in 0..24 {
+                if !data[i..].starts_with(key) {
+                    break;
+                }
+                let end = i + memchr(0, &data[i..]).unwrap();
+                let tail = &data[i + key.len()..end];
+                if tail.first().is_none_or(|c| !c.is_ascii_alphanumeric()) {
+                    let weight = match tail {
+                        b".exe" | b".lnk" | b".url" => 0,
+                        b"" => 1,
+                        _ => 2,
+                    };
+                    possible.push((rank, weight, tail.len(), i));
+                }
+                i = end + 1;
+            }
+        };
+        consider(w);
+        for i in 0..=w.len() {
+            let mut v = w.to_vec();
+            if i + 1 < w.len() {
+                v.swap(i, i + 1);
+                consider(&v);
+                v.swap(i, i + 1);
+            }
+            if i < w.len() {
+                v.remove(i);
+                consider(&v);
+                v.insert(i, w[i]);
+            }
+            for &c in b"abcdefghijklmnopqrstuvwxyz0123456789" {
+                v.insert(i, c);
+                consider(&v);
+                v.remove(i);
+                if i < w.len() {
+                    v[i] = c;
+                    consider(&v);
+                    v[i] = w[i];
+                }
+            }
+        }
+        possible.sort_unstable();
+        let mut hits = vec![];
+        for (_, _, _, i) in possible.into_iter().take(64) {
+            for id in self.range(i).take(8) {
+                let hit = self.path(id);
+                if !live || hit.0.symlink_metadata().is_ok_and(|m| m.is_dir() == hit.1) {
+                    hits.push(hit);
+                    break;
+                }
+            }
+            if hits.len() == LIMIT {
+                break;
+            }
+        }
+        hits
+    }
+
     // Return the first page, or count all results as well for coverage comparisons.
     pub fn search(&self, raw: &str, count_all: bool, changes: Option<&[Hit]>) -> Results {
+        if raw.trim_start().starts_with('~') && fuzzy_word(raw).is_some() {
+            let hits = self.suggestions(raw, changes.is_some());
+            return Results {
+                count: hits.len(),
+                hits,
+            };
+        }
         let mut result = Results {
             hits: Vec::with_capacity(LIMIT),
             count: 0,
@@ -246,7 +387,11 @@ impl Index {
             return result;
         };
         let add = |result: &mut Results, hit: Hit| {
-            if q.path_matches(&hit.0, hit.1) {
+            if if changes.is_some() {
+                q.path_matches(&hit.0, hit.1)
+            } else {
+                q.basic_path(&hit.0, hit.1)
+            } {
                 if changes.is_some()
                     && (result.hits.contains(&hit)
                         || !hit.0.symlink_metadata().is_ok_and(|m| m.is_dir() == hit.1))
@@ -268,6 +413,25 @@ impl Index {
                 {
                     return result;
                 }
+            }
+        }
+        let matches_attr = |id: usize| {
+            let offset = id * crate::attributes::WIDTH;
+            self.attributes
+                .as_ref()
+                .is_some_and(|map| q.conditions.matches(&map[offset..]))
+        };
+        if q.conditions.active() {
+            if self.attributes.is_none() {
+                return result;
+            }
+            if q.terms.is_empty() && q.ext.is_empty() {
+                for id in 0..self.info["entries"].as_u64().unwrap() as usize {
+                    if matches_attr(id) && add(&mut result, self.path(id)) {
+                        break;
+                    }
+                }
+                return result;
             }
         }
         let anchor = q.terms.first().map(|s| Finder::new(s.as_bytes()));
@@ -293,6 +457,14 @@ impl Index {
                     continue;
                 }
                 let range = self.range(start);
+                if q.conditions.active() {
+                    for id in range {
+                        if matches_attr(id) && add(&mut result, self.path(id)) {
+                            return result;
+                        }
+                    }
+                    continue;
+                }
                 if q.directory == Some(true) {
                     for id in range {
                         if self.is_directory(id) && add(&mut result, self.path(id)) {

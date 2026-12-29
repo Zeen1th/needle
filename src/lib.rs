@@ -1,3 +1,4 @@
+pub mod attributes;
 mod crawl;
 pub mod filters;
 pub mod history;
@@ -92,7 +93,7 @@ fn serve(home: &Path, count_all: bool, watch: bool, interactive: bool) -> Result
             changes.as_ref().map(|l| l.hits.as_slice()),
         );
         let elapsed = t.elapsed();
-        let missed = changes.as_ref().is_some_and(live::Live::missed);
+        let missed = changes.as_ref().is_some_and(live::Live::missed) || db.needs_metadata(&line);
         if interactive {
             for (path, is_dir) in &result.hits {
                 writeln!(
@@ -133,7 +134,7 @@ pub fn cli() -> Result<()> {
             println!(
                 r#"Needle {}  ·  Windows filename search
 
-  needle index ROOT... [--exclude FOLDER]   Build or replace the index
+  needle index ROOT... [--exclude FOLDER] [--ignore PATTERN]   Build or replace the index
   needle refresh                Rebuild the current roots
   needle stats                  Print index metadata and roots as JSON
   needle interactive            Watch for changes and search until :q or EOF
@@ -171,13 +172,19 @@ Start Needle Search.exe for favorites, recents and Ctrl+Shift+Space."#,
         Some("search") => {
             ensure!(args.len() > 1, "supply a query");
             let db = index::Index::open_dir(&index::current(&home)?)?;
-            for (path, _) in db.search(&args[1..].join(" "), false, None).hits {
+            let query = args[1..].join(" ");
+            ensure!(
+                !db.needs_metadata(&query),
+                "Run needle refresh once to enable size and date filters."
+            );
+            for (path, _) in db.search(&query, false, None).hits {
                 println!("{}", path.display());
             }
             Ok(())
         }
         Some("index") => rebuild(&home, &Locations::parse(&args[1..])?),
         Some("refresh") => {
+            // Retain the published exclusions.
             let locations = Locations::read(&index::Index::open_dir(&index::current(&home)?)?)?;
             rebuild(&home, &locations)
         }

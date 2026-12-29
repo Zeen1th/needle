@@ -12,6 +12,14 @@ pub const QUIT: u32 = 3;
 pub const FILTER_MENU: u32 = 4;
 pub const FAVORITE: u32 = 5;
 pub const CLEAR_RECENT: u32 = 6;
+pub const HELP: u32 = 7;
+pub const CLEAR_CLIPS: u32 = 8;
+pub const CHECK_UPDATES: u32 = 9;
+pub const PREVIEW: u32 = 10;
+pub const COPY_PATH: u32 = 11;
+pub const OPEN_HIT: u32 = 12;
+pub const REVEAL: u32 = 13;
+pub const TERMINAL: u32 = 14;
 pub const HOTKEY: i32 = 82;
 pub const CLASS: *const u16 = w!("NeedleLocalSearch");
 
@@ -257,6 +265,15 @@ pub fn menu(hwnd: HWND, view: &View) -> u32 {
             FILTER_MENU as usize,
             w!("Search filters\tF1"),
         );
+        AppendMenuW(menu, MF_STRING, HELP as usize, w!("Tools and shortcuts\t?"));
+        if view.prefs.clipboard {
+            AppendMenuW(
+                menu,
+                MF_STRING,
+                CLEAR_CLIPS as usize,
+                w!("Clear clipboard history"),
+            );
+        }
         let selected = view
             .page
             .hits
@@ -303,6 +320,12 @@ pub fn menu(hwnd: HWND, view: &View) -> u32 {
             wide(refresh).as_ptr(),
         );
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        AppendMenuW(
+            menu,
+            MF_STRING,
+            CHECK_UPDATES as usize,
+            w!("Check for updates..."),
+        );
         AppendMenuW(menu, MF_STRING, QUIT as usize, w!("Quit Needle"));
         SetForegroundWindow(hwnd);
         let choice = TrackPopupMenu(
@@ -316,6 +339,42 @@ pub fn menu(hwnd: HWND, view: &View) -> u32 {
         );
         DestroyMenu(menu);
         PostMessageW(hwnd, WM_NULL, 0, 0);
+        choice as u32
+    }
+}
+
+pub fn context_menu(hwnd: HWND, favorite: bool) -> u32 {
+    unsafe {
+        let mut at = POINT::default();
+        GetCursorPos(&mut at);
+        let menu = CreatePopupMenu();
+        for (id, label) in [
+            (OPEN_HIT, "Open\tEnter"),
+            (PREVIEW, "Preview\tF3"),
+            (COPY_PATH, "Copy full path\tCtrl+C"),
+            (REVEAL, "Show in Explorer\tCtrl+Enter"),
+            (TERMINAL, "Open terminal here\tCtrl+Shift+Enter"),
+            (
+                FAVORITE,
+                if favorite {
+                    "Remove from favorites\tCtrl+D"
+                } else {
+                    "Add to favorites\tCtrl+D"
+                },
+            ),
+        ] {
+            AppendMenuW(menu, MF_STRING, id as usize, wide(label).as_ptr());
+        }
+        let choice = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+            at.x,
+            at.y,
+            0,
+            hwnd,
+            null(),
+        );
+        DestroyMenu(menu);
         choice as u32
     }
 }

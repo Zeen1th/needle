@@ -231,7 +231,20 @@ fn opens_a_test_stub_then_recalls_and_stars_it_across_restarts() {
             .success()
     );
 
+    fs::write(
+        home.join("settings.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "aliases":format!("uh = {}",hub.0.display()),"light":true
+        }))
+        .unwrap(),
+    )
+    .unwrap();
     let app = Launcher::start(&home);
+    app.type_query("uh");
+    app.star();
+    wait_until(|| History::load(&home).unwrap().is_favorite(&hub));
+    app.star();
+    wait_until(|| !History::load(&home).unwrap().is_favorite(&hub));
     app.expect_tab("! uni", "! Unity Project");
     app.expect_tab("exe:unity", "exe:Unity A.exe");
     app.type_query("exe:unity");
@@ -247,7 +260,7 @@ fn opens_a_test_stub_then_recalls_and_stars_it_across_restarts() {
         SetThreadDpiAwarenessContext(old);
     }
     app.complete_selection("exe:Unity A.exe");
-    assert!(!home.join("history.json").exists());
+    assert!(!History::load(&home).unwrap().has_recent());
     // exe: restricts the only launch in this test to the isolated test binaries.
     app.type_query("exe:unity");
     app.key(40);
@@ -317,5 +330,24 @@ fn measure_local_index() {
     if std::env::var_os("NEEDLE_MEASURE_IDLE").is_some() {
         sleep(Duration::from_secs(52));
         app.sample("After 52 s idle");
+        let current = needle::index::current(&home).unwrap();
+        let db = needle::index::Index::open_dir(&current).unwrap();
+        assert!(
+            !db.needs_metadata("size:>1gb"),
+            "Refresh the old index before measuring the new filters"
+        );
+        drop(db);
+        for term in [
+            "uinty",
+            "~uinty",
+            "size:>1gb",
+            "modified:today",
+            "10 km to mi",
+            "=2^10",
+            "?",
+        ] {
+            app.type_query(term);
+        }
+        app.sample("After tools and filters");
     }
 }

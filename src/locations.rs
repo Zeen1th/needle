@@ -25,8 +25,35 @@ pub fn under(path: &Path, parent: &Path) -> bool {
     })
 }
 
+// Absolute paths exclude subtrees. Single-component rules match any level.
+pub fn ignores_name(name: &str, rule: &Path) -> bool {
+    let Some(pattern) = rule.to_str() else {
+        return false;
+    };
+    if let Some(end) = pattern.strip_prefix('*') {
+        name.get(name.len().saturating_sub(end.len())..)
+            .is_some_and(|s| s.eq_ignore_ascii_case(end))
+    } else {
+        name.eq_ignore_ascii_case(pattern)
+    }
+}
+
+pub fn valid_rule(rule: &str) -> bool {
+    let name = rule.strip_prefix("*.").unwrap_or(rule);
+    !name.is_empty()
+        && !matches!(name, "." | "..")
+        && !name.contains(['*', '?', ':', '/', '\\', '<', '>', '|', '"', ';', '\0'])
+}
+
 pub fn hidden(path: &Path, excluded: &[PathBuf]) -> bool {
-    excluded.iter().any(|folder| under(path, folder))
+    excluded.iter().any(|folder| {
+        if folder.is_absolute() {
+            under(path, folder)
+        } else {
+            path.iter()
+                .any(|p| p.to_str().is_some_and(|s| ignores_name(s, folder)))
+        }
+    })
 }
 
 impl Locations {
@@ -48,7 +75,13 @@ impl Locations {
         let mut roots = Vec::new();
         let mut excluded = Vec::new();
         while let Some(arg) = iter.next() {
-            if arg == "--exclude" {
+            if arg == "--ignore" {
+                let name = iter
+                    .next()
+                    .ok_or_else(|| anyhow::anyhow!("Missing pattern after --ignore"))?;
+                ensure!(valid_rule(name), "Expected a name or *.extension");
+                excluded.push(PathBuf::from(name));
+            } else if arg == "--exclude" {
                 let path = iter
                     .next()
                     .ok_or_else(|| anyhow::anyhow!("Missing folder after --exclude"))?;
@@ -89,8 +122,12 @@ impl Locations {
         }
         for path in &self.excluded {
             ensure!(
-                path.is_absolute() && !path.is_file(),
-                "Expected a folder. Check {}",
+                if path.is_absolute() {
+                    !path.is_file()
+                } else {
+                    path.to_str().is_some_and(valid_rule)
+                },
+                "Expected a folder, name or *.extension. Check {}",
                 path.display()
             );
         }

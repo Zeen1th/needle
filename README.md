@@ -26,6 +26,10 @@ Open the search bar and press **Ctrl+,** or choose **… → Settings**. You can
 - **Remember what I open** controls whether new launches are recorded. Disable it to pause learning. Clear previous choices separately from the menu.
 - **Refresh automatically** lets Needle catch changes from when it was closed. Windows notifications handle ordinary file changes. Reconciliation waits for the launcher to be hidden and the computer to be idle. See [the maintenance schedule](docs/DEVELOPMENT.md#automatic-maintenance). Use **… → Refresh index** for an immediate rescan.
 
+- **Ignore names** hides matching entries at any depth. Use `node_modules; .git; *.tmp` to skip dependency folders, Git data and temporary files. Matching a folder skips its entire subtree. These rules apply during indexing and to live, shortcut and history results. Leave blank to keep all names.
+- **Light theme** changes the search bar and results. The default is dark. Native dialogs and menus use Windows colors.
+- **Suggest similar names** enables typo suggestions in ordinary searches. Turn it off to keep unquoted searches literal.
+
 The [optional CLI](docs/CLI.md) also supports `.\needle.exe index "$HOME" --exclude "$HOME\Downloads"`.
 
 ## Controls
@@ -41,6 +45,11 @@ The [optional CLI](docs/CLI.md) also supports `.\needle.exe index "$HOME" --excl
 | Ctrl+D or star | Add or remove a favorite |
 | Ctrl+Enter or folder button | Reveal the result in File Explorer |
 | Ctrl+Shift+Enter or terminal button | Open Command Prompt in the folder or containing directory |
+| Ctrl+C | Copy selected query text, otherwise copy the selected result's full path or tool value |
+| F3 | Preview the selected result |
+| Space | Preview after Up or Down or on the home list. Type spaces normally while searching. |
+| Right-click a result | Open, preview, copy its path, reveal, open a terminal or toggle favorite |
+| ? | Browse tools, search providers and example filters |
 | Ctrl+A | Select the search text |
 | Esc or click outside | Clear the search and hide the window |
 | Three dots | Check memory and search time, manage history, refresh or quit |
@@ -65,8 +74,41 @@ Search ignores case. Unquoted words can occur in any order. Quotes hold a phrase
 | `"D:\My Projects\" main.rs` | A filename with a path restriction |
 | `fav: ! projects` | Favorite folders matching projects |
 | `recent: doc: report` | Recent documents matching report |
+| `~uinty` | Single-word typo suggestions such as Unity |
+| `size:>1gb` | Files over 1 GiB |
+| `size:>=500kb size:<2mb ext:pdf` | PDF files in a size range |
+| `modified:today` or `modified:yesterday` | Changes on that local calendar day |
+| `modified:7d` or `modified:week` | Today and the six preceding days |
+| `modified:2026-01-15` | Changes on a particular local date |
 
-A leading `!` selects folders. Quote a literal leading exclamation mark, as in `"!Example"`. You can combine a category with a narrower extension list. See [the exact extension groups](src/filters.rs). The `*.ext` form is an extension shortcut. General glob patterns, regex, content, date and size searches are outside this version.
+A leading `!` selects folders. Quote a literal leading exclamation mark, as in `"!Example"`. You can combine a category with a narrower extension list. See [the exact extension groups](src/filters.rs). The `*.ext` form is an extension shortcut. General glob patterns, regex and content searches are outside this version.
+
+**Upgrading an existing index** requires one **… → Refresh index** to enable size and date filters. These filters use the last scan plus new live entries. Refresh to catch files modified in place since that scan. Supported size comparisons are `>`, `>=`, `<`, `<=` and `=`. Bare numbers mean bytes. KB through TB use powers of 1024 for file size searches.
+
+For one unquoted word of 4–32 ASCII letters or digits, Needle can suggest an app when no result starts with your input. If no literal results appear, it also tries indexed name prefixes. It considers one insertion, deletion, substitution or pair of transposed adjacent characters. Quote the word to require a literal match. Use `~` to request suggestions directly. The result list is bounded.
+
+## Tools and shortcuts
+
+Type **?** to browse tools. Use the arrow keys and Enter to insert a shortcut.
+
+| Input | Action |
+| --- | --- |
+| `=(8+4)*3` or `2^10` | Calculate locally. Enter copies the result. Supports parentheses, decimal numbers, powers, arithmetic and postfix percent. |
+| `10 km to mi`, `32 f to c`, `1 GiB in MiB` | Convert length, mass, time, temperature, volume, speed or data units. Data conversions distinguish decimal MB and binary MiB. |
+| `web: rust`, `ddg: rust` | Search Google or DuckDuckGo |
+| `yt: rust`, `gh: rust`, `wiki: rust` | Search YouTube, GitHub or Wikipedia |
+| `clip: invoice` | Filter saved clipboard text and press Enter to copy again |
+| `cmd: build` | Select a configured command and confirm before running |
+
+Web searches open the encoded query in your default browser only when you select the action. The calculator uses floating-point arithmetic. Quote a filename such as `"2026-01"` to search for it literally.
+
+**Aliases and commands** are in Settings. Put each assignment on its own line using full paths without quotes. Save both dialogs. A file, folder or shortcut alias like `uh = C:\Apps\Unity Hub.exe` puts the target first when you type `uh`. Use the actual path on your PC. For commands, enter a trusted EXE, PS1, CMD or BAT file. For example, `build = C:\Tools\build.ps1 | release` passes one fixed argument. Separate additional arguments with `|`. Search text only narrows the list. Needle asks before running a command. Settings are local plain text, so keep secrets out of arguments.
+
+**Preview** shows path, modification time, size for files and a read-only sample for text, common images and folders. It reads up to 16 KiB of text or 64 folder names. Image previews support PNG, JPEG, GIF, BMP and TIFF below 16 MiB and up to 24 megapixels. Linked and offline entries show metadata only.
+
+**Clipboard history** is opt-in. Needle keeps the last 20 distinct Unicode text copies of up to 4,096 UTF-16 code units in memory. It skips common clipboard privacy markers. Unmarked copies can include passwords and other sensitive text. Use **… → Clear clipboard history**, disable the setting or quit to drop the list. The Windows clipboard and its own history are separate.
+
+**Updates** are available from **… → Check for updates**. Opt into daily GitHub checks in Settings to receive a prompt when a newer release is available. A temporary Windows PowerShell process queries the latest stable release, asks before installation, checks the ZIP against GitHub's SHA-256 digest and replaces the installed executables. The digest verifies the download against the published asset. The binaries are unsigned. Manual ZIP installation is also supported.
 
 ## Favorites and learned ranking
 
@@ -78,7 +120,7 @@ Only a successful open through Needle trains ranking. Hovering, accepting a sugg
 
 ## Index, privacy and removal
 
-- **Local data** lives in `%LOCALAPPDATA%\NeedleSearch` by default. The index contains names, paths and exclusions. `settings.json` holds your shortcut, maintenance and learning preferences. `history.json` contains starred paths and the last 256 successful opens with their search text. Anyone with access to these files can read them. Keep them out of bug reports.
+- **Local data** lives in `%LOCALAPPDATA%\NeedleSearch` by default. The index contains names, paths, sizes, modification times and exclusions. `settings.json` holds your shortcut, theme, tool definitions, maintenance and learning preferences. `history.json` contains starred paths and the last 256 successful opens with their search text. Anyone with access to these files can read them. Keep them out of bug reports.
 - **What appears** includes accessible entries under your chosen roots and matching Desktop and Start menu shortcuts. The latter can appear outside those roots. Missing permissions, directory links, invalid Unicode and concurrent changes can affect coverage.
 - **Keeping it fresh** relies on Windows directory notifications while Needle runs. Refresh after substantial moves, missed-change warnings or changes made while it was closed. The desktop switches to the completed index and replaces its folder watchers when necessary.
 - **Memory** in the menu shows the process working set, with the private portion where Windows exposes it. Resident mapped pages can increase during broad searches. The launcher releases its index mapping after roughly 45–50 seconds without a query. [See measured examples](BENCHMARK.md).

@@ -67,6 +67,7 @@ fn scan(root: &Path, dest: &Path, ignore: &Path, excluded: &[PathBuf]) -> Result
         ..Default::default()
     };
     record(&mut out, 0, root.to_str().unwrap(), true)?;
+    let rules: Vec<_> = excluded.iter().filter(|p| !p.is_absolute()).collect();
     let mut stack = vec![(root.to_path_buf(), 1u32)];
     while let Some((dir, parent)) = stack.pop() {
         let children = match fs::read_dir(&dir) {
@@ -90,6 +91,12 @@ fn scan(root: &Path, dest: &Path, ignore: &Path, excluded: &[PathBuf]) -> Result
                 stats.skipped += 1;
                 continue;
             };
+            if rules
+                .iter()
+                .any(|rule| crate::locations::ignores_name(&name, rule))
+            {
+                continue;
+            }
             if data.is_dir() {
                 let path = entry.path();
                 if path == ignore || crate::locations::hidden(&path, excluded) {
@@ -103,6 +110,7 @@ fn scan(root: &Path, dest: &Path, ignore: &Path, excluded: &[PathBuf]) -> Result
                 }
             }
             record(&mut out, parent, &name, data.is_dir())?;
+            out.write_all(&crate::attributes::pack(&data))?;
             stats.entries += 1;
             if stats.entries.is_multiple_of(1_000_000) {
                 eprintln!(

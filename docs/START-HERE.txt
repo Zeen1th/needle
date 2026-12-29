@@ -16,6 +16,20 @@ maintenance. Turn startup off before moving or removing the EXE.
 Try ! projects for folders, ext:pdf report for PDFs, or F1 for filters.
 Ctrl+D stars a result. Clear the search box for favorites and recent items.
 
+Type ? for tools. Try =2^10, 10 km to mi, web:rust, ~uinty,
+size:>1gb or modified:today. After upgrading an older index, run
+Refresh index once to enable size and date filters.
+
+Right-click a result for actions. Ctrl+C copies a path when no query text
+is selected. F3 previews a result. Space previews after arrow selection.
+Settings includes light mode, ignore rules such as node_modules and *.tmp,
+and saved aliases and commands. Type cmd: to see your saved commands.
+
+Clipboard history (clip:) and daily GitHub checks are off by default.
+Clipboard history keeps up to 20 short text copies in memory until you
+clear it, disable it or quit. Copies may contain sensitive information.
+Updates ask before downloading and installing unsigned binaries.
+
 The index and preferences are in %LOCALAPPDATA%\NeedleSearch by default.
 History stores paths and search text for the last 256 successful opens.
 Use the three-dot menu to clear history, refresh immediately or quit.

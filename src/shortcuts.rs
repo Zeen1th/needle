@@ -75,7 +75,10 @@ impl Shortcuts {
                 let Ok(meta) = item.metadata() else { continue };
                 if recurse && can_descend(&meta) {
                     stack.push(item.path());
-                } else if meta.is_file() && is_link(&item.path()) {
+                } else if meta.is_file()
+                    && is_link(&item.path())
+                    && !crate::locations::hidden(&item.path(), excluded)
+                {
                     self.0.push((
                         item.file_name().to_string_lossy().to_lowercase(),
                         item.path(),
@@ -85,6 +88,29 @@ impl Shortcuts {
         }
     }
 
+    pub fn suggest(&self, raw: &str, hits: &mut Vec<Hit>) {
+        let Some(word) = crate::search::fuzzy_word(raw) else {
+            return;
+        };
+        let mut matches = vec![];
+        for (name, path) in &self.0 {
+            let first = name
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .next()
+                .unwrap_or("");
+            if let Some(rank) = crate::search::typo_rank(word.as_bytes(), first.as_bytes()) {
+                matches.push((rank, name.len(), path));
+            }
+        }
+        matches.sort_unstable();
+        for (_, _, path) in matches.into_iter().take(3).rev() {
+            if path.is_file() {
+                hits.retain(|(p, _)| p != path);
+                hits.insert(0, (path.clone(), false));
+            }
+        }
+        hits.truncate(LIMIT);
+    }
     pub fn prioritize(&self, raw: &str, hits: &mut Vec<Hit>) {
         let Some(query) = Query::parse(raw) else {
             return;

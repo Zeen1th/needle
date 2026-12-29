@@ -73,6 +73,117 @@ impl Drop for Client {
 }
 
 #[test]
+fn fuzzy_suggestions_are_explicit_and_handle_typos() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("files");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("Unity Hub.exe"), []).unwrap();
+    fs::write(root.join("SDA Uinty"), []).unwrap();
+    let home = dir.path().join("data");
+    index(&home, &[&root]);
+    let mut c = Client::new(&home, "");
+    for q in ["~uinty", "~unty", "~unityy", "~unlty", "~unity"] {
+        assert!(
+            c.ask(q)["hits"][0][0]
+                .as_str()
+                .unwrap()
+                .ends_with("Unity Hub.exe"),
+            "{q}"
+        );
+    }
+    assert!(
+        c.ask("uinty")["hits"][0][0]
+            .as_str()
+            .unwrap()
+            .ends_with("SDA Uinty")
+    );
+    assert_eq!(c.ask("~abc")["matches"], 0);
+}
+
+#[test]
+fn sizes_dates_and_name_rules_survive_refresh() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    let home = dir.path().join("data");
+    for folder in [
+        "src/.git",
+        "node_modules",
+        "nested/node_modules",
+        "node_modules2",
+    ] {
+        fs::create_dir_all(root.join(folder)).unwrap();
+        fs::write(root.join(folder).join("fixture.md"), vec![42u8; 1024]).unwrap();
+    }
+    fs::write(root.join("note.txt"), "one").unwrap();
+    fs::write(root.join("scratch.TMP"), "").unwrap();
+    let old = fs::File::create(root.join("before.txt")).unwrap();
+    old.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000))
+        .unwrap();
+    assert!(
+        needle(&home)
+            .arg("index")
+            .arg(&root)
+            .args([
+                "--ignore",
+                ".git",
+                "--ignore",
+                "NODE_MODULES",
+                "--ignore",
+                "*.tmp"
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    for refresh in [false, true] {
+        if refresh {
+            assert!(
+                needle(&home)
+                    .arg("refresh")
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            );
+        }
+        let mut c = Client::new(&home, "--count");
+        for (q, count) in [
+            ("fixture", 1),
+            ("scratch", 0),
+            ("size:>=1kb", 1),
+            ("size:3", 1),
+            ("size:>0 size:<1kb", 1),
+            ("modified:today ext:txt", 1),
+            ("modified:7d ext:md", 1),
+            ("modified:yesterday before", 0),
+            ("modified:today before", 0),
+            ("size:>1gb", 0),
+            ("size:invalid", 0),
+            ("modified:2021-02-29", 0),
+            ("size:>=0", 3),
+        ] {
+            assert_eq!(c.ask(q)["matches"], count, "{q}");
+        }
+        assert_eq!(
+            c.ask("size:1kb ext:md")["hits"][0][0],
+            root.join("node_modules2")
+                .join("fixture.md")
+                .to_str()
+                .unwrap()
+        );
+    }
+    let mut live = Client::new(&home, "--live");
+    live.ask("warmup");
+    fs::write(root.join("after.Tmp"), "").unwrap();
+    fs::write(root.join("node_modules").join("after.txt"), "").unwrap();
+    let added = root.join("after.txt");
+    fs::write(&added, "new").unwrap();
+    live.wait_for("after", &[&added]);
+    live.wait_for("size:3 after modified:today", &[&added]);
+}
+
+#[test]
 fn excluded_folders_stay_out_of_live_updates_and_refreshes() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("project");

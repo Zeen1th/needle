@@ -10,6 +10,7 @@ Run commands in PowerShell from the extracted release directory. From a source c
 | `.\needle.exe --version` or `-V` | Show the package version |
 | `.\needle.exe index ROOT...` | Build an index for one or more existing, non-overlapping directories or drive roots |
 | `.\needle.exe index ROOT --exclude FOLDER` | Skip a folder and its descendants. Repeat `--exclude` to skip several folders. |
+| `.\needle.exe index ROOT --ignore NAME` | Ignore a name such as `.git` or a suffix such as `*.tmp` anywhere. Repeat for additional rules. |
 | `.\needle.exe refresh` | Rescan the same roots and exclusions in a new generation |
 | `.\needle.exe stats` | Print JSON metadata, including paths, counts, skipped entries and directory links |
 | `.\needle.exe search QUERY` | Print up to ten matching paths from the current snapshot and exit |
@@ -42,6 +43,8 @@ The desktop runs one instance per interactive Windows session. Launching the des
 
 Quote an entire CLI query in single quotes to preserve double quotes and semicolons. See [the filter reference](../README.md#search-reference).
 
+Use `.\needle.exe refresh` once on an older index for size and date filters. Try `.\needle.exe search 'ext:pdf size:>1mb modified:7d'` or `.\needle.exe search '~uinty'`. The tilde form returns up to ten suggestions, including in count mode. The desktop alone adds automatic suggestions, aliases, previews, history and tools.
+
 ### Isolated data folder
 
 Set `NEEDLE_HOME` to a dedicated writable directory before launching a process. This changes the location for both the index and history. Use the same setting for every process sharing an index. A running desktop instance keeps its original setting.
@@ -65,7 +68,7 @@ Keep the process running, write a single UTF-8 line to stdin and flush. Read exa
 - `hits` is an ordered list of `[absolute_path, is_directory]` pairs. The directory flag is a JSON boolean.
 - `matches` is the returned page length in regular and live mode. In `--count` mode it is the total number of matches. The two modes cannot be combined.
 - `elapsed_us` measures engine time in microseconds, excluding client transport, rendering and icon resolution.
-- `refresh_recommended` can become true if live notifications were missed. Run `refresh` to rebuild.
+- `refresh_recommended` can become true if live notifications were missed or an old index needs to be refreshed for a size or date query. Run `refresh` to rebuild.
 - Close stdin to exit normally. On index replacement a live process can exit before answering the next request. Reopen the process and retry the pending query. Snapshot processes keep their original mapping until exit.
 
 A snapshot can include stale paths. Verify existence before acting on a result. Check the process exit status and stderr on failure. Treat `stats` and returned paths as private when recording logs.

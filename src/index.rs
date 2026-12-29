@@ -1,4 +1,7 @@
-use crate::crawl::DIRECTORY;
+use crate::{
+    attributes::{Packed, WIDTH},
+    crawl::DIRECTORY,
+};
 use anyhow::{Context, Result, ensure};
 use memmap2::Mmap;
 use std::{
@@ -15,6 +18,7 @@ use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ
 // The names stream is the only data scanned per query. Other files are paged in for hits.
 // All offsets are little-endian u32. Directory id 0 marks a root's parent.
 const PARTS: &[&str] = &[
+    "attrs",
     "names",
     "groups",
     "hits",
@@ -70,6 +74,7 @@ struct Key {
     prefix: u64,
     start: u32,
     offset: u32,
+    attrs: Packed,
 }
 
 impl Key {
@@ -107,7 +112,7 @@ struct Batch {
 }
 
 impl Batch {
-    fn push(&mut self, name: &str, offset: u32, dest: &Path) -> Result<()> {
+    fn push(&mut self, name: &str, offset: u32, attrs: Packed, dest: &Path) -> Result<()> {
         let start = self.pool.len();
         if name.is_ascii() {
             self.pool.extend_from_slice(name.as_bytes());
@@ -122,6 +127,7 @@ impl Batch {
             prefix: u64::from_be_bytes(prefix),
             start: start as u32,
             offset,
+            attrs,
         });
         self.pool.push(0);
         if self.keys.len() >= BATCH || self.pool.len() >= POOL_LIMIT {
@@ -139,6 +145,7 @@ impl Batch {
             .sort_unstable_by(|a, b| a.cmp_name(b, &self.pool).then(a.offset.cmp(&b.offset)));
         for key in &self.keys {
             out.write_all(&key.offset.to_le_bytes())?;
+            out.write_all(&key.attrs)?;
             out.write_all(key.name(&self.pool))?;
             out.write_all(&[0])?;
         }
@@ -171,7 +178,9 @@ fn create_runs(dest: &Path, root_count: usize) -> Result<usize> {
                 folders += 1;
             }
             if id != 0 {
-                batch.push(std::str::from_utf8(bytes)?, offset, dest)?;
+                let mut attrs = [0; WIDTH];
+                input.read_exact(&mut attrs)?;
+                batch.push(std::str::from_utf8(bytes)?, offset, attrs, dest)?;
                 head[..4].copy_from_slice(&(base + id).to_le_bytes());
             }
             rows.write_all(&head)?;
@@ -190,7 +199,7 @@ fn create_runs(dest: &Path, root_count: usize) -> Result<usize> {
     Ok(batch.runs)
 }
 
-type Head = Reverse<(Vec<u8>, u32, usize)>;
+type Head = Reverse<(Vec<u8>, u32, usize, Packed)>;
 
 fn advance(
     reader: &mut BufReader<File>,
@@ -201,10 +210,12 @@ fn advance(
     if !reader.fill_buf()?.is_empty() {
         let mut buf = [0; 4];
         reader.read_exact(&mut buf)?;
+        let mut attrs = [0; WIDTH];
+        reader.read_exact(&mut attrs)?;
         key.clear();
         reader.read_until(0, &mut key)?;
         ensure!(key.pop() == Some(0), "incomplete sorted batch");
-        heap.push(Reverse((key, u32::from_le_bytes(buf), run)));
+        heap.push(Reverse((key, u32::from_le_bytes(buf), run, attrs)));
     }
     Ok(())
 }
@@ -221,9 +232,10 @@ fn merge(dest: &Path, runs: usize, count: usize) -> Result<(usize, u32)> {
     let mut names = output(dest, "names")?;
     let mut groups = output(dest, "groups")?;
     let mut hits = output(dest, "hits")?;
+    let mut attributes = output(dest, "attrs")?;
     let mut previous = Vec::new();
     let (mut seen, mut unique, mut size) = (0u32, 0usize, 0u32);
-    while let Some(Reverse((key, offset, run))) = heap.pop() {
+    while let Some(Reverse((key, offset, run, attrs))) = heap.pop() {
         if key != previous {
             groups.write_all(&size.to_le_bytes())?;
             groups.write_all(&seen.to_le_bytes())?;
@@ -236,6 +248,7 @@ fn merge(dest: &Path, runs: usize, count: usize) -> Result<(usize, u32)> {
                 .context("name store exceeds 4 GiB")?;
         }
         hits.write_all(&offset.to_le_bytes())?;
+        attributes.write_all(&attrs)?;
         seen += 1;
         advance(&mut readers[run], run, key, &mut heap)?;
     }
@@ -246,10 +259,12 @@ fn merge(dest: &Path, runs: usize, count: usize) -> Result<(usize, u32)> {
     if size == 0 {
         names.write_all(&[0])?;
         hits.write_all(&[0; 4])?;
+        attributes.write_all(&[0; WIDTH])?;
     }
     names.flush()?;
     groups.flush()?;
     hits.flush()?;
+    attributes.flush()?;
     drop(readers);
     for i in 0..runs {
         fs::remove_file(dest.join(format!("{i}.run")))?;
@@ -268,7 +283,7 @@ pub fn build(home: &Path, dest: &Path, excluded: &[PathBuf]) -> Result<()> {
     let runs = create_runs(dest, report.len())?;
     eprintln!("Merging {runs} sorted batches for {count} entries");
     let (unique, size) = merge(dest, runs, count)?;
-    let info = serde_json::json!({"version":1, "entries": count, "unique":unique, "name_bytes":size, "roots":report,"excluded":excluded});
+    let info = serde_json::json!({"version":1,"attributes":true, "entries": count, "unique":unique, "name_bytes":size, "roots":report,"excluded":excluded});
     fs::write(dest.join("info.json"), serde_json::to_vec_pretty(&info)?)?;
     let _check = Index::open_dir(dest)?;
     let old = current(home).ok();
@@ -296,6 +311,7 @@ pub fn build(home: &Path, dest: &Path, excluded: &[PathBuf]) -> Result<()> {
 pub struct Index {
     pub info: serde_json::Value,
     pub names: Mmap,
+    pub(crate) attributes: Option<Mmap>,
     groups: Mmap,
     hits: Mmap,
     rows: Mmap,
@@ -303,6 +319,13 @@ pub struct Index {
 }
 
 impl Index {
+    pub fn needs_metadata(&self, text: &str) -> bool {
+        self.attributes.is_none()
+            && text.split_whitespace().any(|word| {
+                let word = word.to_ascii_lowercase();
+                word.starts_with("size:") || word.starts_with("modified:")
+            })
+    }
     pub fn roots(&self) -> Vec<PathBuf> {
         self.info["roots"]
             .as_array()
@@ -318,7 +341,20 @@ impl Index {
             "rebuild the index to update its format"
         );
         let get = |name: &str| map(&dir.join(name));
+        let attributes = if info["attributes"] == true {
+            let data = get("attrs")?;
+            ensure!(
+                data.len()
+                    == (info["entries"].as_u64().context("missing entry count")? as usize).max(1)
+                        * WIDTH,
+                "incomplete attributes"
+            );
+            Some(data)
+        } else {
+            None
+        };
         let index = Self {
+            attributes,
             info,
             names: get("names")?,
             groups: get("groups")?,

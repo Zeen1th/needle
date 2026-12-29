@@ -16,6 +16,12 @@ const REMEMBER: i32 = 151;
 const AUTOMATIC: i32 = 152;
 const STATUS: i32 = 153;
 const PROGRESS: i32 = 154;
+const IGNORE: i32 = 155;
+const LIGHT: i32 = 156;
+const FUZZY: i32 = 157;
+const CLIPS: i32 = 158;
+const UPDATES: i32 = 159;
+const CUSTOM: i32 = 160;
 
 struct Dialog<'a> {
     home: &'a Path,
@@ -45,7 +51,7 @@ pub fn show(
     } else {
         None
     };
-    let locations = original.clone().unwrap_or_else(|| Locations {
+    let mut locations = original.clone().unwrap_or_else(|| Locations {
         roots: std::env::var_os("USERPROFILE")
             .map(PathBuf::from)
             .filter(|p| p.is_dir())
@@ -53,6 +59,7 @@ pub fn show(
             .collect(),
         ..Locations::default()
     });
+    locations.excluded.retain(|p| p.is_absolute());
     let state = RefCell::new(Dialog {
         home,
         prefs: prefs.clone(),
@@ -192,7 +199,7 @@ impl Dialog<'_> {
                 label(
                     hwnd,
                     STATUS,
-                    "Only names and paths are indexed. You can change locations later.",
+                    "Needle indexes names, paths, sizes and modification dates.",
                 );
             } else if self.busy {
                 label(
@@ -224,10 +231,28 @@ impl Dialog<'_> {
             for (id, on) in [
                 (START, self.startup.unwrap_or(false)),
                 (AUTOMATIC, self.prefs.automatic),
+                (LIGHT, self.prefs.light),
+                (FUZZY, self.prefs.fuzzy),
+                (CLIPS, self.prefs.clipboard),
+                (UPDATES, self.prefs.check_updates),
                 (REMEMBER, self.prefs.remember),
             ] {
                 CheckDlgButton(hwnd, id, on as u32);
             }
+            if let Some(orig) = &self.original {
+                label(
+                    hwnd,
+                    IGNORE,
+                    &orig
+                        .excluded
+                        .iter()
+                        .filter(|p| !p.is_absolute())
+                        .filter_map(|p| p.to_str())
+                        .collect::<Vec<_>>()
+                        .join("; "),
+                );
+            }
+            enable(hwnd, IGNORE, !self.busy);
             enable(hwnd, START, self.startup.is_some());
         }
         self.list(hwnd, FOLDERS, 0);
@@ -235,9 +260,18 @@ impl Dialog<'_> {
     }
 
     fn save(&mut self, hwnd: HWND) -> Result<()> {
-        let changed = self.original.as_ref() != Some(&self.locations);
+        let mut locations = self.locations.clone();
+        let names = read_query(unsafe { GetDlgItem(hwnd, IGNORE) });
+        for name in names.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+            ensure!(
+                needle::locations::valid_rule(name),
+                "Ignore rules accept a name or *.extension. Separate rules with semicolons."
+            );
+            locations.excluded.push(name.into());
+        }
+        let changed = !self.busy && self.original.as_ref() != Some(&locations);
         if changed {
-            self.locations.validate()?;
+            locations.validate()?;
         }
         let shortcut = Shortcut(
             MODIFIERS
@@ -265,7 +299,30 @@ impl Dialog<'_> {
             shortcut,
             automatic: checked(AUTOMATIC),
             remember: checked(REMEMBER),
+            light: checked(LIGHT),
+            fuzzy: checked(FUZZY),
+            clipboard: checked(CLIPS),
+            check_updates: checked(UPDATES),
+            ..self.prefs.clone()
         };
+        if prefs.clipboard
+            && !self.prefs.clipboard
+            && unsafe {
+                MessageBoxW(
+                    hwnd,
+                    w!(
+                        "Keep the last 20 short text copies in memory until you clear them or quit? Copied text can include passwords and private messages."
+                    ),
+                    w!("Clipboard history"),
+                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
+                )
+            } != IDYES
+        {
+            unsafe {
+                CheckDlgButton(hwnd, CLIPS, BST_UNCHECKED);
+            }
+            return Ok(());
+        }
         let startup = checked(START);
         if let Some(was) = self.startup
             && was != startup
@@ -276,7 +333,7 @@ impl Dialog<'_> {
         prefs.save(self.home)?;
         self.prefs = prefs;
         if changed {
-            self.build = Some(indexer(Some(&self.locations))?);
+            self.build = Some(indexer(Some(&locations))?);
         }
         if self.original.is_some() {
             unsafe {
@@ -290,7 +347,8 @@ impl Dialog<'_> {
 
     fn progress(&self, hwnd: HWND, on: bool) {
         for id in [
-            120, 121, 122, 130, 131, 132, 140, 141, 142, 150, 151, 152, IDOK, IDCANCEL,
+            120, 121, 122, 130, 131, 132, 140, 141, 142, 150, 151, 152, IGNORE, LIGHT, FUZZY,
+            CLIPS, UPDATES, CUSTOM, IDOK, IDCANCEL,
         ] {
             enable(hwnd, id, !on);
         }
@@ -357,6 +415,22 @@ impl Dialog<'_> {
             },
             IDOK => self.save(hwnd)?,
             142 => set_shortcut(hwnd, PRIMARY),
+            CUSTOM => unsafe {
+                let fields =
+                    RefCell::new((self.prefs.aliases.clone(), self.prefs.commands.clone()));
+                let result = DialogBoxParamW(
+                    GetModuleHandleW(null()),
+                    103usize as _,
+                    hwnd,
+                    Some(custom_proc),
+                    &fields as *const _ as isize,
+                );
+                if result == IDOK as isize {
+                    (self.prefs.aliases, self.prefs.commands) = fields.into_inner();
+                } else if result == -1 {
+                    return Err(std::io::Error::last_os_error().into());
+                }
+            },
             121 | 131 | 122 | 132 if !self.busy => {
                 let list = if id < 130 { FOLDERS } else { EXCLUDED };
                 let paths = if list == FOLDERS {
@@ -386,6 +460,52 @@ impl Dialog<'_> {
             _ => return Ok(false),
         }
         Ok(true)
+    }
+}
+
+unsafe extern "system" fn custom_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
+    unsafe {
+        if msg == WM_INITDIALOG {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, lp);
+        }
+        let p = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<(String, String)>;
+        if p.is_null() {
+            return 0;
+        }
+        if msg == WM_INITDIALOG {
+            label(hwnd, 171, &(*p).borrow().0);
+            label(hwnd, 172, &(*p).borrow().1);
+            return 1;
+        }
+        if msg != WM_COMMAND {
+            return 0;
+        }
+        match (wp & 65535) as i32 {
+            IDCANCEL => {
+                EndDialog(hwnd, IDCANCEL as isize);
+            }
+            IDOK => {
+                let fields = (
+                    read_query(GetDlgItem(hwnd, 171)),
+                    read_query(GetDlgItem(hwnd, 172)),
+                );
+                if let Err(err) =
+                    tools::validate(&fields.0, false).and_then(|_| tools::validate(&fields.1, true))
+                {
+                    MessageBoxW(
+                        hwnd,
+                        wide(&err.to_string()).as_ptr(),
+                        w!("Check your shortcuts"),
+                        MB_ICONWARNING,
+                    );
+                    return 1;
+                }
+                *(*p).borrow_mut() = fields;
+                EndDialog(hwnd, IDOK as isize);
+            }
+            _ => return 0,
+        }
+        1
     }
 }
 
