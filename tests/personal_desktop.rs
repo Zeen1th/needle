@@ -250,6 +250,8 @@ fn opens_a_test_stub_then_recalls_and_stars_it_across_restarts() {
         ("!unity", "unity"),
         ("?google", "google"),
         ("yt:demo", "demo"),
+        ("@", ""),
+        ("@rust tutorial", "rust tutorial"),
     ] {
         app.type_query(query);
         app.expect_text(body);

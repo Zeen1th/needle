@@ -226,8 +226,9 @@ pub fn load_icons(
 
 pub fn menu(hwnd: HWND, view: &View) -> u32 {
     unsafe {
-        let mut point = POINT::default();
-        GetCursorPos(&mut point);
+        let mut rect = RECT::default();
+        GetWindowRect(hwnd, &mut rect);
+        let width = rect.right - rect.left;
         let menu = CreatePopupMenu();
         let label = format!(
             "{} indexed    ·    {:.2} ms",
@@ -330,9 +331,9 @@ pub fn menu(hwnd: HWND, view: &View) -> u32 {
         SetForegroundWindow(hwnd);
         let choice = TrackPopupMenu(
             menu,
-            TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-            point.x,
-            point.y,
+            TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_RIGHTALIGN,
+            rect.left + width * BUTTON_RIGHT / W,
+            rect.top + width * (HEADER - 5) / W,
             0,
             hwnd,
             null(),

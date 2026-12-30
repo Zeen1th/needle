@@ -282,12 +282,129 @@ impl Canvas {
         }
         124 + (size.cx * 96 / self.dpi).min(190)
     }
+    fn toolbar(&self, view: &View) {
+        let hot = view.pointer.and_then(header_button);
+        let (base, hover, pressed) = if LIGHT.get() {
+            (0xF0F3F8, 0xDEE8F4, 0xC4DDF5)
+        } else {
+            (0x262D3E, 0x343D51, 0x204761)
+        };
+        self.rounded([BUTTON_LEFT, 11, BUTTON_RIGHT, 45], 16, base);
+        for (command, l, r, icon, font) in [
+            (CONFIGURE, BUTTON_LEFT, BUTTON_SPLIT, "\u{E713}", 4),
+            (MENU, BUTTON_SPLIT, BUTTON_RIGHT, "\u{E70D}", 9),
+        ] {
+            let active = hot == Some(command);
+            if active {
+                self.rounded(
+                    [l + 1, 12, r - 1, 44],
+                    14,
+                    if view.pressed == hot { pressed } else { hover },
+                );
+            }
+            self.text(
+                [l, 10, r, 45],
+                icon,
+                font,
+                if active { ACCENT } else { 0xD1D8E6 },
+                DT_CENTER,
+            );
+        }
+        self.fill(
+            [BUTTON_SPLIT, 18, BUTTON_SPLIT + 1, 38],
+            if LIGHT.get() { 0xCFD7E2 } else { 0x424B5F },
+        );
+    }
+
+    // Draw identifiers locally. Showing the picker never requests a favicon.
+    fn site_icon(&self, y: i32, site: &modes::Site) {
+        let host = site.host().strip_prefix("www.").unwrap_or(site.host());
+        let initial = site
+            .name
+            .chars()
+            .next()
+            .unwrap_or('?')
+            .to_uppercase()
+            .to_string();
+        let (symbol, font, dark, light) = match host {
+            "google.com" => ("G", 8, (0x213D61, 0x8ABEFD), (0xD6E9FF, 0x145AB7)),
+            "youtube.com" => ("\u{E768}", 9, (0x492D41, 0xFF8A95), (0xFFE0E3, 0xB61F39)),
+            "github.com" => ("\u{E943}", 4, (0x393254, 0xC8B1FF), (0xEDE3FF, 0x6537AA)),
+            "duckduckgo.com" => ("D", 2, (0x493630, 0xFFAF78), (0xFFE7D6, 0x9D4311)),
+            "en.wikipedia.org" => ("W", 2, (0x393F4D, 0xE4E8F3), (0xDDE4EF, 0x2B374B)),
+            _ => (
+                initial.as_str(),
+                2,
+                (0x1D414A, 0x82E3D4),
+                (0xD2F3EC, 0x08665F),
+            ),
+        };
+        let (bg, fg) = if LIGHT.get() { light } else { dark };
+        self.rounded([24, y + 11, 56, y + 43], 16, bg);
+        self.text([24, y + 9, 56, y + 43], symbol, font, fg, DT_CENTER);
+    }
+
+    fn website(&self, view: &View, i: usize, y: i32, tool: &tools::Tool, site: &modes::Site) {
+        self.site_icon(y, site);
+        let key = if i == 0 {
+            "Default".to_owned()
+        } else {
+            modes::key_label(&site.key)
+        };
+        let w = (key.chars().count() as i32 * 8 + 16).clamp(36, 176);
+        let r = W - 68;
+        let left = r - w;
+        let (bg, ink) = if i == 0 {
+            if LIGHT.get() {
+                (0xCFE6FB, 0x005D9D)
+            } else {
+                (0x233E58, 0x93D5FF)
+            }
+        } else if LIGHT.get() {
+            (0xEBEFF5, 0x495A71)
+        } else {
+            (0x282F40, 0xC5CDDC)
+        };
+        self.rounded([left, y + 15, r, y + 39], 11, bg);
+        self.text(
+            [left + 2, y + 14, r - 2, y + 39],
+            &key,
+            0,
+            ink,
+            DT_CENTER | DT_END_ELLIPSIS,
+        );
+        self.text(
+            [68, y + 5, left - 12, y + 30],
+            &tool.title,
+            2,
+            TEXT,
+            DT_END_ELLIPSIS,
+        );
+        let description;
+        let detail = if view.selected == i && !view.body().trim().is_empty() {
+            description = format!("Search for “{}”", view.body().trim());
+            &description
+        } else if view.selected == i && i > 0 {
+            description = format!("Select to search {}", site.host());
+            &description
+        } else {
+            &tool.detail
+        };
+        self.text(
+            [68, y + 28, left - 12, y + 47],
+            detail,
+            0,
+            MUTED,
+            DT_END_ELLIPSIS,
+        );
+    }
+
     pub fn draw(&self, view: &View) {
         let page = &view.page;
         self.fill([0, 0, W, H], LINE);
         self.fill([1, 1, W - 1, view.height() - 1], BG);
         self.text([18, 0, 60, HEADER], "\u{E721}", 4, 0xD1D8E6, DT_CENTER);
-        self.text([W - 53, 0, W - 11, HEADER], "\u{E712}", 4, MUTED, DT_CENTER);
+        self.toolbar(view);
         if let Some(mode) = &view.mode {
             let r = view.chip_end;
             let (bg, ink) = if LIGHT.get() {
@@ -297,11 +414,11 @@ impl Canvas {
             };
             self.rounded([56, 11, r, 45], 16, bg);
             self.text([61, 10, 90, 45], mode.icon, 4, ink, DT_CENTER);
-            self.text([94, 10, r - 26, 45], &mode.name, 1, ink, DT_END_ELLIPSIS);
+            self.text([94, 10, r - 26, 45], mode.label(), 1, ink, DT_END_ELLIPSIS);
             self.text([r - 27, 9, r - 3, 45], "×", 3, ink, DT_CENTER);
         } else if view.input.is_empty() {
             self.text(
-                [W - 199, 0, W - 61, HEADER],
+                [W - 205, 0, BUTTON_LEFT - 12, HEADER],
                 view.binding.as_deref().unwrap_or("Set shortcut"),
                 0,
                 MUTED,
@@ -328,21 +445,25 @@ impl Canvas {
                 self.rounded([12, y, W - 14, y + ROW - 1], 9, ACTIVE);
                 self.rounded([13, y + 15, 17, y + ROW - 14], 4, ACCENT);
             }
-            self.text([22, y, 56, y + ROW], tool.icon, 4, ACCENT, DT_CENTER);
-            self.text(
-                [65, y + 5, W - 70, y + 30],
-                &tool.title,
-                2,
-                TEXT,
-                DT_END_ELLIPSIS,
-            );
-            self.text(
-                [65, y + 28, W - 40, y + 47],
-                &tool.detail,
-                0,
-                MUTED,
-                DT_END_ELLIPSIS,
-            );
+            if let Some(site) = tool.provider.and_then(|id| view.prefs.web.get(id)) {
+                self.website(view, i, y, tool, site);
+            } else {
+                self.text([22, y, 56, y + ROW], tool.icon, 4, ACCENT, DT_CENTER);
+                self.text(
+                    [65, y + 5, W - 70, y + 30],
+                    &tool.title,
+                    2,
+                    TEXT,
+                    DT_END_ELLIPSIS,
+                );
+                self.text(
+                    [65, y + 28, W - 40, y + 47],
+                    &tool.detail,
+                    0,
+                    MUTED,
+                    DT_END_ELLIPSIS,
+                );
+            }
             if i == view.selected {
                 self.text(
                     [W - 65, y, W - 22, y + ROW],

@@ -18,10 +18,10 @@ The standalone launcher uses native Windows controls and a disk-backed index. It
 
 ## Settings
 
-Open the search bar and press **Ctrl+,** or choose **… → Settings**. You can also double-click the EXE to reach a running launcher. The app stays out of the notification area.
+Open the search bar and press **Ctrl+,** or click the **gear**. The arrow beside it opens the menu, also available with **F10**. You can also double-click the EXE to reach a running launcher. The app stays out of the notification area.
 
 <p align="center">
-  <img src="docs/settings.png" width="760" alt="Web search settings with built-in websites and an example Rust documentation shortcut">
+  <img src="docs/settings.png" width="760" alt="Web search settings with Google assigned to @ and the other built-in sites">
 </p>
 
 ### Search modes
@@ -36,13 +36,22 @@ Open **Settings → Search modes** to change the shortcuts for folders, files, f
 
 ### Web search
 
-Try `yt:rust tutorial`. Needle puts **YouTube** beside your query. Press Enter or click the result to open the search in your default browser. Needle sends nothing to the website as you type.
+Type `@` to see your saved websites. Google appears first on a fresh installation. Press **Enter** to open the default homepage, or type a query like `@rust tutorial` and press **Enter** to search.
+
+<p align="center">
+  <img src="docs/web-picker.png" width="640" alt="The Web label and saved websites with Google selected as the default">
+</p>
+
+- Choose a website with **↑** or **↓**. You can do this before or after typing your query.
+- With a query, **Enter** or a click searches the selected site in your browser. Press **Tab** on another website to keep editing the query in that site's search mode.
+- With no query, click another site or select it and press **Enter** to start typing there.
+- Use a direct shortcut like `yt:rust tutorial` to skip the list. Website suggestions and icons are local. Needle sends nothing to a website as you type.
 
 <p align="center">
   <img src="docs/web-search.png" width="640" alt="A YouTube search ready to open in the browser">
 </p>
 
-Open **Settings → Web search** and choose a website to change its shortcut, name or URL. For a single-key web search, change Google's shortcut from `web:` to `@`. To add another site, choose **Add website** and fill in these three fields.
+Open **Settings → Web search** and choose a website to change its shortcut, name or URL. Assign `@` to your preferred site to put it first. If `@` is free, the picker uses the `web:` site. If you assigned `@` to a file or history mode, that assignment takes priority. To add another site, choose **Add website** and fill in these three fields.
 
 | Field | Example |
 | --- | --- |
@@ -58,7 +67,7 @@ Choose **Done**, then **Save changes**. Type `rs serde` to try the example. Use 
 - **Open Needle** sets the shortcut. Choose a modifier combination and a key, or use **Reset** for Ctrl+Shift+Space. If another app owns the preferred shortcut at launch, Needle tries Ctrl+Alt+F. The search bar shows the active binding. If both are busy, open the EXE and change the shortcut.
 - **Start with Windows** launches Needle silently for your account at sign-in. Keep the extracted files in a stable location. Turn this off before moving or deleting the app and turn it back on at the new location. This control is unavailable in a custom `NEEDLE_HOME` session.
 - **Remember what I open** controls whether new launches are recorded. Disable it to pause learning. Clear previous choices separately from the menu.
-- **Refresh automatically** lets Needle catch changes from when it was closed. Windows notifications handle ordinary file changes. Reconciliation waits for the launcher to be hidden and the computer to be idle. See [the maintenance schedule](docs/DEVELOPMENT.md#automatic-maintenance). Use **… → Refresh index** for an immediate rescan.
+- **Refresh automatically** lets Needle catch changes from when it was closed. Windows notifications handle ordinary file changes. Reconciliation waits for the launcher to be hidden and the computer to be idle. See [the maintenance schedule](docs/DEVELOPMENT.md#automatic-maintenance). Use **F10 → Refresh index** for an immediate rescan.
 - **Ignore names** hides matching entries at any depth. Use `node_modules; .git; *.tmp` to skip dependency folders, Git data and temporary files. Matching a folder skips its entire subtree. These rules apply during indexing and to live, shortcut and history results. Leave blank to keep all names.
 - **Appearance** switches between light and dark for the launcher and settings. The default is dark. System menus and prompts use Windows colors.
 - **Suggest similar names** enables typo suggestions in ordinary searches. Turn it off to keep unquoted searches literal.
@@ -86,7 +95,8 @@ The [optional CLI](docs/CLI.md) also supports `.\needle.exe index "$HOME" --excl
 | Ctrl+A | Select the search text |
 | Backspace at the beginning | Remove the active search mode and keep the text |
 | Esc or click outside | Clear the search and hide the window |
-| Three dots | Check memory and search time, manage history, refresh or quit |
+| Gear | Open Settings |
+| Arrow beside the gear or F10 | Check memory and search time, manage history, refresh or quit |
 
 ## Search reference
 
@@ -117,7 +127,7 @@ Search ignores case. Unquoted words can occur in any order. Quotes hold a phrase
 
 The examples use the default shortcuts. A leading `!` selects folders. Quote a literal leading exclamation mark, as in `"!Example"`. You can combine a category with a narrower extension list. See [the exact extension groups](src/filters.rs). The `*.ext` form is an extension shortcut. General glob patterns, regex and content searches are outside this version.
 
-**Upgrading an index from before v0.3.0** requires one **… → Refresh index** to enable size and date filters. These filters use the last scan plus new live entries. Refresh to catch files modified in place since that scan. Supported size comparisons are `>`, `>=`, `<`, `<=` and `=`. Bare numbers mean bytes. KB through TB use powers of 1024 for file size searches.
+**Upgrading an index from before v0.3.0** requires one **F10 → Refresh index** to enable size and date filters. These filters use the last scan plus new live entries. Refresh to catch files modified in place since that scan. Supported size comparisons are `>`, `>=`, `<`, `<=` and `=`. Bare numbers mean bytes. KB through TB use powers of 1024 for file size searches.
 
 For one unquoted word of 4–32 ASCII letters or digits, Needle can suggest an app when no result starts with your input. If no literal results appear, it also tries indexed name prefixes. It considers one insertion, deletion, substitution or pair of transposed adjacent characters. Quote the word to require a literal match. Use `~` to request suggestions directly. The result list is bounded.
 
@@ -129,6 +139,7 @@ Type **?** to browse tools, then type a few letters to filter the list. Use the 
 | --- | --- |
 | `=(8+4)*3` or `2^10` | Calculate locally. Enter copies the result. Supports parentheses, decimal numbers, powers, arithmetic and postfix percent. |
 | `10 km to mi`, `32 f to c`, `1 GiB in MiB` | Convert length, mass, time, temperature, volume, speed or data units. Data conversions distinguish decimal MB and binary MiB. |
+| `@` or `@rust` | Show saved websites or search with the default site |
 | `web: rust`, `ddg: rust` | Search Google or DuckDuckGo |
 | `yt: rust`, `gh: rust`, `wiki: rust` | Search YouTube, GitHub or Wikipedia |
 | `clip: invoice` | Filter saved clipboard text and press Enter to copy again |
@@ -142,9 +153,9 @@ Web searches open the encoded query in your default browser only when you select
 
 **Preview** shows path, modification time, size for files and a read-only sample for text, common images and folders. It reads up to 16 KiB of text or 64 folder names. Image previews support PNG, JPEG, GIF, BMP and TIFF below 16 MiB and up to 24 megapixels. Linked and offline entries show metadata only.
 
-**Clipboard history** is opt-in. Needle keeps the last 20 distinct Unicode text copies of up to 4,096 UTF-16 code units in memory. It skips common clipboard privacy markers. Unmarked copies can include passwords and other sensitive text. Use **… → Clear clipboard history**, disable the setting or quit to drop the list. The Windows clipboard and its own history are separate.
+**Clipboard history** is opt-in. Needle keeps the last 20 distinct Unicode text copies of up to 4,096 UTF-16 code units in memory. It skips common clipboard privacy markers. Unmarked copies can include passwords and other sensitive text. Use **F10 → Clear clipboard history**, disable the setting or quit to drop the list. The Windows clipboard and its own history are separate.
 
-**Updates** are available from **… → Check for updates**. Opt into daily GitHub checks in Settings to receive a prompt when a newer release is available. A temporary Windows PowerShell process queries the latest stable release, asks before installation, checks the ZIP against GitHub's SHA-256 digest and replaces the installed executables. The digest verifies the download against the published asset. The binaries are unsigned. Manual ZIP installation is also supported.
+**Updates** are available from **F10 → Check for updates**. Opt into daily GitHub checks in Settings to receive a prompt when a newer release is available. A temporary Windows PowerShell process queries the latest stable release, asks before installation, checks the ZIP against GitHub's SHA-256 digest and replaces the installed executables. The digest verifies the download against the published asset. The binaries are unsigned. Manual ZIP installation is also supported.
 
 ## Favorites and learned ranking
 
@@ -152,7 +163,7 @@ An empty search shows favorites in the order you starred them, newest first, fol
 
 Try typing `unity hub` and opening Unity Hub. Next time, typing `unity` can bring it back even if it would have missed the first page. Repeatedly choosing the same result for `unity` strengthens that association. Matching favorites take priority, followed by choices for the same query, overall frequency and recency. Up to five personal results can lead a regular search. File, folder and extension filters still apply.
 
-Only a successful open through Needle trains ranking. Hovering, accepting a suggestion, revealing an item and opening a terminal leave it unchanged. **… → Clear recent items and ranking** keeps favorites.
+Only a successful open through Needle trains ranking. Hovering, accepting a suggestion, revealing an item and opening a terminal leave it unchanged. **F10 → Clear recent items and ranking** keeps favorites.
 
 ## Index, privacy and removal
 
@@ -160,7 +171,7 @@ Only a successful open through Needle trains ranking. Hovering, accepting a sugg
 - **What appears** includes accessible entries under your chosen roots and matching Desktop and Start menu shortcuts. The latter can appear outside those roots. Missing permissions, directory links, invalid Unicode and concurrent changes can affect coverage.
 - **Keeping it fresh** relies on Windows directory notifications while Needle runs. Refresh after substantial moves, missed-change warnings or changes made while it was closed. The desktop switches to the completed index and replaces its folder watchers when necessary.
 - **Memory** in the menu shows the process working set, with the private portion where Windows exposes it. Resident mapped pages can increase during broad searches. The launcher releases its index mapping after roughly 45–50 seconds without a query. [See measured examples](BENCHMARK.md).
-- **Updating** means choosing **… → Quit Needle** and replacing the extracted programs. If the index format changes, rebuild with `index`.
+- **Updating** means choosing **F10 → Quit Needle** and replacing the extracted programs. If the index format changes, rebuild with `index`.
 - **Removing** means turning off Start with Windows, quitting Needle and deleting its extracted folder. To erase the index and preferences too, remove the Needle data folder after checking its location. If you configured `NEEDLE_HOME`, remove only data created by Needle in that directory.
 
 ## Troubleshooting
@@ -169,9 +180,9 @@ Only a successful open through Needle trains ranking. Hovering, accepting a sugg
 | --- | --- |
 | First-run setup reappears | Finish the initial scan. Check that the data directory is writable and the selected drives are connected. |
 | A new file is missing | Refresh the index. Check the configured folders and skipped entries with `.\needle.exe stats`. |
-| The shortcut stopped working | Open Needle Search.exe again, then use **… → Settings** to choose another combination. |
+| The shortcut stopped working | Open Needle Search.exe again, then click the **gear** to choose another combination. |
 | A favorite disappears | Check that the path still exists and the drive is connected. Star the new location if it moved. |
 | Preferences last one session | Check write access and back up `history.json` before repairing an unreadable file. |
-| The build cannot replace the EXE | Use **… → Quit Needle** or run `& '.\Needle Search.exe' --quit`. |
+| The build cannot replace the EXE | Use **F10 → Quit Needle** or run `& '.\Needle Search.exe' --quit`. |
 
 For scripting, see the [CLI and JSON protocol](docs/CLI.md). For the index design, build instructions, tests, release packaging and optional PowerToys Run adapter, see the [developer guide](docs/DEVELOPMENT.md).

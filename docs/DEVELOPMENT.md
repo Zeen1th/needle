@@ -13,7 +13,7 @@ Set-Location needle
 
 The build uses `build.rs` and the Windows SDK resource compiler for the setup dialog, version metadata and application icon. The committed multi-resolution icon can be regenerated with `tools/Make-Icon.ps1`.
 
-The build script places `needle.exe` and `Needle Search.exe` in `dist`. Choose **… → Quit Needle** before overwriting it. The release profile strips debug information. The project uses a committed Cargo lockfile.
+The build script places `needle.exe` and `Needle Search.exe` in `dist`. Choose **F10 → Quit Needle** before overwriting it. The release profile strips debug information. The project uses a committed Cargo lockfile.
 
 ## Tests
 
@@ -70,7 +70,7 @@ If the watcher reports missed events, the age threshold can be bypassed. After a
 
 ## Desktop tools
 
-[Search modes](../src/bin/desktop/modes.rs) match a leading gesture and separate the mode label from the native edit field. The launcher reconstructs the standard query for the search worker, history and completion. Website shortcuts expand into HTTPS search templates and open through the Windows shell on activation. The renderer and tools menu read the same definitions. Existing preferences inherit default shortcuts and websites through Serde. No index schema change is required for v0.4.0.
+[Search modes](../src/bin/desktop/modes.rs) match a leading gesture and separate the mode label from the native edit field. The launcher reconstructs the standard query for the search worker, history and completion. Website shortcuts expand into HTTPS search templates and open through the Windows shell on activation. The renderer and tools menu read the same definitions. Existing preferences inherit default shortcuts and websites through Serde. The `@` picker uses the explicitly assigned website or falls back to the `web:` entry if `@` is free. An explicit file or history shortcut takes priority. The launcher draws local website icons and opens a URL only when a result is activated. No index schema change is required for v0.4.1.
 
 [Tool dispatch](../src/bin/desktop/tools.rs) routes the calculator, web providers, clipboard and named commands outside file history. [Clipboard history](../src/bin/desktop/clipboard.rs) attaches a Windows listener only when enabled. [Preview](../src/bin/desktop/preview.rs) uses GDI+ on demand. The [update helper](../tools/Update.ps1) is embedded in the desktop executable. The confirmation prompt precedes the download. The helper extracts only named binaries, checks the desktop version and keeps rollback copies during replacement.
 

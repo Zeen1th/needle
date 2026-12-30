@@ -8,6 +8,8 @@ pub struct Tool {
     pub detail: String,
     pub icon: &'static str,
     pub action: Operation,
+    // Only picker rows point into the saved website list.
+    pub provider: Option<usize>,
 }
 pub enum Operation {
     Copy(String),
@@ -23,6 +25,7 @@ impl Tool {
             detail: detail.to_owned(),
             icon,
             action,
+            provider: None,
         }
     }
     pub fn value(&self) -> &str {
@@ -151,10 +154,46 @@ fn run(hwnd: HWND, spec: &str) -> bool {
     }
     command.args(parts).spawn().is_ok()
 }
+fn websites(prefs: &Preferences, default: &modes::Site, term: &str) -> Vec<Tool> {
+    let encoded = encode(term);
+    let mut rows = Vec::with_capacity(prefs.web.len());
+    for (index, site) in prefs.web.iter().enumerate() {
+        let primary = site.key == default.key;
+        let host = site.host();
+        let (detail, action) = if !term.is_empty() {
+            (
+                host.to_owned(),
+                Operation::Web(site.url.replace("{query}", &encoded)),
+            )
+        } else if primary {
+            (
+                format!("Open {host}"),
+                Operation::Web(format!("https://{host}/")),
+            )
+        } else {
+            (
+                host.to_owned(),
+                Operation::Insert(modes::gesture(&site.key)),
+            )
+        };
+        let mut row = Tool::new(&site.name, &detail, "\u{E774}", action);
+        row.provider = Some(index);
+        if primary {
+            rows.insert(0, row);
+        } else {
+            rows.push(row);
+        }
+    }
+    rows
+}
+
 pub fn results(raw: &str, prefs: &Preferences, clips: &[String]) -> Option<Vec<Tool>> {
     use Operation::*;
     if let Some((site, term)) = modes::site(raw.trim_start(), prefs) {
         let term = term.trim_end();
+        if raw.trim_start().starts_with('@') {
+            return Some(websites(prefs, site, term));
+        }
         if term.is_empty() {
             return Some(vec![]);
         }
@@ -276,6 +315,46 @@ pub fn results(raw: &str, prefs: &Preferences, clips: &[String]) -> Option<Vec<T
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn picker_offers_every_site_and_keeps_the_assigned_one_first() {
+        let mut p = Preferences::default();
+        p.web.push(modes::Site {
+            name: "Docs".into(),
+            key: "rs".into(),
+            url: "https://docs.rs/?q={query}".into(),
+        });
+        p.web[3].key = "@".into();
+        let empty = results("@", &p, &[]).unwrap();
+        assert_eq!(
+            empty
+                .iter()
+                .map(|t| t.provider.unwrap())
+                .collect::<Vec<_>>(),
+            [3, 0, 1, 2, 4, 5]
+        );
+        assert_eq!(empty[0].value(), "https://github.com/");
+        assert!(matches!(&empty[3].action,Operation::Insert(s) if s == "yt:"));
+        assert_eq!(empty[5].value(), "rs ");
+        let typed = results("@ C++ & 猫", &p, &[]).unwrap();
+        assert_eq!(
+            typed[0].value(),
+            "https://github.com/search?q=C%2B%2B%20%26%20%E7%8C%AB"
+        );
+        assert_eq!(
+            typed[3].value(),
+            "https://www.youtube.com/results?search_query=C%2B%2B%20%26%20%E7%8C%AB"
+        );
+        assert_eq!(
+            typed[5].value(),
+            "https://docs.rs/?q=C%2B%2B%20%26%20%E7%8C%AB"
+        );
+        assert_eq!(results("yt:cats", &p, &[]).unwrap().len(), 1);
+        assert_eq!(results("web:cats", &p, &[]).unwrap().len(), 1);
+        p.web.remove(3);
+        assert_eq!(results("@", &p, &[]).unwrap()[0].title, "Google");
+        p.web.clear();
+        assert!(results("@term", &p, &[]).is_none());
+    }
     #[test]
     fn custom_sites_work_in_tools_and_use_encoded_terms() {
         let mut p = Preferences::default();

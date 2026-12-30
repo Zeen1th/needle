@@ -170,13 +170,13 @@ impl Mode {
                 return Some((make(name, code, icon, false), body));
             }
         }
-        for site in &p.web {
-            if let Some(body) = take(text, &site.key) {
-                return Some((
-                    make(&site.name, &gesture(&site.key), "\u{E774}", true),
-                    body,
-                ));
-            }
+        if let Some((provider, body)) = site(text, p) {
+            let key = if text.starts_with('@') {
+                "@".into()
+            } else {
+                gesture(&provider.key)
+            };
+            return Some((make(&provider.name, &key, "\u{E774}", true), body));
         }
         for f in filters::FILTERS.iter().skip(2) {
             if f.kind != filters::Kind::Extension
@@ -187,7 +187,16 @@ impl Mode {
         }
         None
     }
+    pub fn web_picker(&self) -> bool {
+        self.web && self.code == "@"
+    }
+    pub fn label(&self) -> &str {
+        if self.web_picker() { "Web" } else { &self.name }
+    }
     pub fn hint(&self) -> String {
+        if self.web_picker() {
+            return format!("Search {} or choose a site…", self.name);
+        }
         if self.web {
             return format!("Search {}…", self.name);
         }
@@ -202,6 +211,19 @@ impl Mode {
     }
 }
 pub fn site<'a, 'b>(text: &'a str, p: &'b Preferences) -> Option<(&'b Site, &'a str)> {
+    // An explicit @ assignment wins. On a new installation web: also
+    // supplies the default for the picker without changing saved shortcuts.
+    if let Some(body) = take(text, "@") {
+        if p.search_keys.iter().any(|key| key == "@") {
+            return None;
+        }
+        let provider = p
+            .web
+            .iter()
+            .find(|s| s.key == "@")
+            .or_else(|| p.web.iter().find(|s| s.key.eq_ignore_ascii_case("web:")))?;
+        return Some((provider, body));
+    }
     p.web
         .iter()
         .find_map(|s| take(text, &s.key).map(|body| (s, body)))
@@ -242,6 +264,23 @@ mod tests {
         assert!(validate(&p).is_err());
         p.web[1].key = "G:".into();
         assert!(validate(&p).is_err());
+    }
+    #[test]
+    fn picker_respects_existing_shortcuts() {
+        let mut p = Preferences::default();
+        let (mode, term) = Mode::start("@  demo", &p).unwrap();
+        assert!(mode.web_picker());
+        assert_eq!((mode.name.as_str(), term), ("Google", "demo"));
+        assert!(!Mode::start("web:test", &p).unwrap().0.web_picker());
+        p.web[2].key = "@".into();
+        assert_eq!(Mode::start("@", &p).unwrap().0.name, "YouTube");
+        p.web[2].key = "yt:".into();
+        p.search_keys[0] = "@".into();
+        assert!(site("@", &p).is_none());
+        assert_eq!(Mode::start("@", &p).unwrap().0.name, "Folders");
+        p.search_keys[0] = "!".into();
+        p.web.clear();
+        assert!(Mode::start("@", &p).is_none());
     }
     #[test]
     fn website_templates_are_http_searches_only() {

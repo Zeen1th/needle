@@ -9,7 +9,7 @@ https://github.com/Zeen1th/needle
 Ctrl+Shift+Space opens Needle. If the shortcut is busy at launch, try
 Ctrl+Alt+F or double-click the EXE again. There is no tray icon.
 
-Open settings with Ctrl+, or the three-dot menu. You can change locations,
+Open Settings with Ctrl+, or click the gear. You can change locations,
 set the shortcut, enable Start with Windows and control history and automatic
 maintenance. Turn startup off before moving or removing the EXE.
 
@@ -18,11 +18,15 @@ press Backspace at the start to remove it and keep the name. Use Settings
 > Search modes to change the shortcuts. Try ext:pdf report or press F1.
 Ctrl+D stars a result. Clear the search box for favorites and recent items.
 
-Type ? to find a tool or website. Try web:rust for Google or yt:rust for
-YouTube. Enter opens the search in your browser. In Settings > Web search,
-edit a site or add an HTTPS search URL with {query} for the text. Choose
-a shortcut such as @ or a word followed by Space. Click Done, then Save
-changes. Nothing goes to a website while you type.
+Type @ to see your websites. Press Enter for the default homepage or type
+a query and press Enter to search. Use the arrow keys to choose another
+site. Tab keeps your words and switches to that site's search box.
+Try yt:rust for YouTube. Type ? to find other tools and shortcuts.
+
+Use Settings > Web search to give @ to your preferred site. By default,
+@ uses the web: site. You can add an HTTPS search URL with {query} for
+the text. Click Done, then Save changes. Searches stay local until you
+activate a result.
 
 Try =2^10, 10 km to mi, ~uinty, size:>1gb or modified:today. If upgrading
 from before v0.3.0, refresh the index once for size and date filters.
@@ -39,7 +43,7 @@ Updates ask before downloading and installing unsigned binaries.
 
 The index and preferences are in %LOCALAPPDATA%\NeedleSearch by default.
 History stores paths and search text for the last 256 successful opens.
-Use the three-dot menu to clear history, refresh immediately or quit.
+Use the arrow beside the gear or F10 to clear history, refresh or quit.
 
 For scripts, needle.exe --help lists the available CLI commands.
 https://github.com/Zeen1th/needle#readme

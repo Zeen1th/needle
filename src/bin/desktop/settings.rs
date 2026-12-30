@@ -32,7 +32,7 @@ const PAGES: [(&str, &str, &str); 6] = [
     (
         "Web search",
         "\u{E774}",
-        "Search a website directly from the launcher.",
+        "Assign @ to a website to put it first in web search.",
     ),
     (
         "Locations",

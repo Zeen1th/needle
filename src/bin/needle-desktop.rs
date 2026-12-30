@@ -56,7 +56,7 @@ use windows_sys::{
             Threading::{CreateMutexW, GetCurrentProcess},
         },
         UI::{
-            Controls::{EM_LIMITTEXT, EM_SETMARGINS, EM_SETSEL},
+            Controls::{EM_LIMITTEXT, EM_SETMARGINS, EM_SETSEL, WM_MOUSELEAVE},
             HiDpi::*,
             Input::KeyboardAndMouse::*,
             WindowsAndMessaging::*,
@@ -68,6 +68,15 @@ use windows_sys::{
 const W: i32 = 640;
 const EMPTY_EDIT_WIDTH: i32 = W - 270;
 const HEADER: i32 = 56;
+const BUTTON_LEFT: i32 = W - 82;
+const BUTTON_SPLIT: i32 = W - 43;
+const BUTTON_RIGHT: i32 = W - 12;
+fn header_button((x, y): (i32, i32)) -> Option<u32> {
+    if !(11..45).contains(&y) || !(BUTTON_LEFT..BUTTON_RIGHT).contains(&x) {
+        return None;
+    }
+    Some(if x < BUTTON_SPLIT { CONFIGURE } else { MENU })
+}
 const BODY: i32 = HEADER + 12;
 const ROW: i32 = 54;
 const STAR: i32 = W - 151;
@@ -275,6 +284,7 @@ struct View {
     selected: usize,
     top: usize,
     pointer: Option<(i32, i32)>,
+    pressed: Option<u32>,
     pending: bool,
     notice: String,
     refresh: Option<Child>,
@@ -337,7 +347,7 @@ impl View {
         }
         let before = self.chip_end;
         let empty = self.input.is_empty();
-        self.chip_end = self.mode.as_ref().map_or(0, |m| canvas.chip_end(&m.name));
+        self.chip_end = self.mode.as_ref().map_or(0, |m| canvas.chip_end(m.label()));
         self.input = if let Some(m) = &self.mode {
             format!("{}{body}", m.code)
         } else {
@@ -352,7 +362,7 @@ impl View {
             let width = if self.input.is_empty() {
                 EMPTY_EDIT_WIDTH
             } else {
-                W - 59 - left
+                BUTTON_LEFT - 10 - left
             };
             unsafe {
                 SetWindowPos(
@@ -418,16 +428,19 @@ impl View {
     // Mouse and keyboard share a single selection. Only physical movement should
     // take it back from the keyboard or wheel after a redraw.
     fn hover(&mut self, point: (i32, i32)) -> bool {
-        if self.pointer.replace(point) == Some(point) {
+        let previous = self.pointer.replace(point);
+        if previous == Some(point) {
             return false;
         }
+        let changed = previous.and_then(header_button) != header_button(point);
         let Some(row) = self.row_at(point) else {
-            return false;
+            return changed;
         };
         if row == self.selected {
-            return false;
+            return changed;
         }
         self.move_to(row);
+        self.keyboard_selected = false;
         true
     }
 
@@ -510,6 +523,11 @@ impl View {
         } else {
             BODY + rows as i32 * ROW + 11
         }
+    }
+    fn selected_website(&self) -> Option<String> {
+        let index = self.tools.get(self.selected)?.provider?;
+        let site = self.prefs.web.get(index)?;
+        (self.selected != 0).then(|| format!("{}{}", modes::gesture(&site.key), self.body()))
     }
     fn completion(&self) -> Option<String> {
         let query = self.input.trim_start();
@@ -882,6 +900,8 @@ fn run() -> Result<()> {
                     }
                 }
                 HIDE => {
+                    view.pressed = None;
+                    view.pointer = None;
                     if GetForegroundWindow() != hwnd {
                         dismiss(hwnd);
                     }
@@ -1014,9 +1034,13 @@ fn run() -> Result<()> {
                     _ => {}
                 },
                 EDITED => {
+                    // Keep an arrow-key choice while typing in the same picker.
+                    // A new query or incidental mouse hover should start at the default.
+                    view.keyboard_selected = view.keyboard_selected
+                        && !REPLACED.get()
+                        && view.mode.as_ref().is_some_and(modes::Mode::web_picker);
                     view.read_input(edit, &canvas);
                     view.pending = true;
-                    view.keyboard_selected = false;
                     view.notice.clear();
                     view.tools.clear();
                     if view.input.is_empty() && !view.page.query.is_empty() {
@@ -1024,7 +1048,11 @@ fn run() -> Result<()> {
                         view.icons.clear();
                     }
                     let blank_scope = view.mode.as_ref().is_some_and(|m| {
-                        !matches!(m.code.as_str(), "fav:" | "recent:" | "?" | "cmd:" | "clip:")
+                        !m.web
+                            && !matches!(
+                                m.code.as_str(),
+                                "fav:" | "recent:" | "?" | "cmd:" | "clip:"
+                            )
                             && view.body().is_empty()
                     });
                     let local = if blank_scope {
@@ -1044,7 +1072,9 @@ fn run() -> Result<()> {
                         view.generation += 1;
                         view.icons.clear();
                         view.icon_range = 0..0;
-                        view.move_to(0);
+                        if !view.keyboard_selected {
+                            view.move_to(0);
+                        }
                     } else if queries
                         .send(Request {
                             fuzzy: view.prefs.fuzzy,
@@ -1085,6 +1115,11 @@ fn run() -> Result<()> {
                         if generation == view.generation {
                             view.icons = icons;
                         }
+                    }
+                }
+                WM_SYSKEYDOWN | WM_KEYDOWN if msg.wParam == VK_F10 as usize => {
+                    if msg.lParam & (1 << 30) == 0 {
+                        PostMessageW(hwnd, MENU, 0, 0);
                     }
                 }
                 WM_KEYDOWN => {
@@ -1156,7 +1191,11 @@ fn run() -> Result<()> {
                             },
                         ),
                         VK_TAB => {
-                            if let Some(name) = view.completion() {
+                            if let Some(query) = view.selected_website() {
+                                if view.can_act(hwnd) {
+                                    set_query(hwnd, &query);
+                                }
+                            } else if let Some(name) = view.completion() {
                                 let body = view
                                     .mode
                                     .as_ref()
@@ -1184,14 +1223,44 @@ fn run() -> Result<()> {
                     }
                 }
                 WM_MOUSEMOVE if msg.hwnd == hwnd => {
-                    if !view.hover(pointer_position(msg.lParam, dpi)) {
+                    let point = pointer_position(msg.lParam, dpi);
+                    if header_button(point).is_some() {
+                        SetCursor(LoadCursorW(null_mut(), IDC_HAND));
+                        if view.pointer.and_then(header_button).is_none() {
+                            let mut tracking = TRACKMOUSEEVENT {
+                                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                                dwFlags: TME_LEAVE,
+                                hwndTrack: hwnd,
+                                dwHoverTime: 0,
+                            };
+                            TrackMouseEvent(&mut tracking);
+                        }
+                    }
+                    if !view.hover(point) {
+                        continue;
+                    }
+                }
+                WM_MOUSELEAVE if msg.hwnd == hwnd => {
+                    if view.pointer.take().and_then(header_button).is_none() {
                         continue;
                     }
                 }
                 WM_MOUSEMOVE if msg.hwnd == edit => {
-                    view.pointer = None;
+                    let hot = view.pointer.take().and_then(header_button);
                     DispatchMessageW(&msg);
-                    continue;
+                    if hot.is_none() {
+                        continue;
+                    }
+                }
+                WM_LBUTTONUP if msg.hwnd == hwnd && view.pressed.is_some() => {
+                    let target = view.pressed.take();
+                    ReleaseCapture();
+                    if let Some(command) = header_button(pointer_position(msg.lParam, dpi))
+                        && target == Some(command)
+                    {
+                        view.pointer = None;
+                        PostMessageW(hwnd, command, 0, 0);
+                    }
                 }
                 WM_RBUTTONUP if msg.hwnd == hwnd => {
                     if let Some(n) = view.row_at(pointer_position(msg.lParam, dpi))
@@ -1212,8 +1281,10 @@ fn run() -> Result<()> {
                 }
                 WM_LBUTTONDOWN if msg.hwnd == hwnd => {
                     let (x, y) = pointer_position(msg.lParam, dpi);
-                    if y < HEADER && x > W - 58 {
-                        PostMessageW(hwnd, MENU, 0, 0);
+                    if let Some(command) = header_button((x, y)) {
+                        view.pointer = Some((x, y));
+                        view.pressed = Some(command);
+                        SetCapture(hwnd);
                     } else if y < HEADER && view.mode.is_some() && (56..=view.chip_end).contains(&x)
                     {
                         view.remove_mode(hwnd);
@@ -1403,6 +1474,35 @@ mod tests {
         }
         view.input = "!".into();
         assert!(view.completion().is_none());
+    }
+
+    #[test]
+    fn picker_tab_preserves_body_for_custom_word_shortcuts() {
+        let mut view = results();
+        view.prefs.web[2].key = "video".into();
+        view.input = "@c++ and rust".into();
+        view.mode = modes::Mode::start(&view.input, &view.prefs).map(|(m, _)| m);
+        view.tools = tools::results(&view.input, &view.prefs, &[]).unwrap();
+        view.page.hits.clear();
+        assert!(view.selected_website().is_none());
+        view.move_to(2);
+        assert_eq!(
+            view.selected_website().as_deref(),
+            Some("video c++ and rust")
+        );
+    }
+
+    #[test]
+    fn header_buttons_have_distinct_hit_targets_and_hover() {
+        let mut view = results();
+        assert_eq!(header_button((BUTTON_LEFT, 11)), Some(CONFIGURE));
+        assert_eq!(header_button((BUTTON_SPLIT, 44)), Some(MENU));
+        assert_eq!(header_button((BUTTON_RIGHT, 40)), None);
+        assert_eq!(header_button((BUTTON_SPLIT, BODY)), None);
+        assert!(view.hover((BUTTON_LEFT + 6, 25)));
+        assert!(!view.hover((BUTTON_LEFT + 7, 25)));
+        assert!(view.hover((BUTTON_SPLIT + 7, 25)));
+        assert!(view.hover((BUTTON_SPLIT + 7, BODY + 3)));
     }
 
     #[test]
