@@ -41,6 +41,7 @@ try {
         $notices += "==== $crate $ver ===="
         foreach ($file in $files) { $notices += Get-Content -LiteralPath $file.FullName -Raw }
     }
+    $notices += Get-Content -LiteralPath 'assets/sites/NOTICE.txt' -Raw
     $notices | Set-Content -LiteralPath "$stage/THIRD-PARTY.txt" -Encoding utf8NoBOM
     Copy-Item -LiteralPath "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" -Destination "$stage/RUST-LIBRARY.html"
     foreach ($entry in Get-ChildItem -LiteralPath $stage -File) {

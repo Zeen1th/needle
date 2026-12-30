@@ -3,6 +3,10 @@ use std::{env, fs, path::PathBuf, process::Command};
 fn main() {
     println!("cargo:rerun-if-changed=assets/needle.rc");
     println!("cargo:rerun-if-changed=assets/needle.ico");
+    println!("cargo:rerun-if-changed=assets/sites");
+    // Launching Needle or searching the built-in sites doesn't need WinHTTP.
+    println!("cargo:rustc-link-arg-bin=needle-desktop=/DELAYLOAD:winhttp.dll");
+    println!("cargo:rustc-link-arg-bin=needle-desktop=delayimp.lib");
     println!("cargo:rerun-if-env-changed=WindowsSdkDir");
     let sdk = env::var_os("WindowsSdkDir")
         .map(PathBuf::from)

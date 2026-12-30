@@ -18,6 +18,8 @@ mod preview;
 mod settings;
 #[path = "desktop/sheet.rs"]
 mod sheet;
+#[path = "desktop/site_icons.rs"]
+mod site_icons;
 #[path = "desktop/tools.rs"]
 mod tools;
 #[path = "desktop/updates.rs"]
@@ -525,6 +527,9 @@ impl View {
         }
     }
     fn selected_website(&self) -> Option<String> {
+        if !self.mode.as_ref().is_some_and(modes::Mode::web_picker) {
+            return None;
+        }
         let index = self.tools.get(self.selected)?.provider?;
         let site = self.prefs.web.get(index)?;
         (self.selected != 0).then(|| format!("{}{}", modes::gesture(&site.key), self.body()))
@@ -589,6 +594,12 @@ impl View {
                 _ => {
                     if tool.activate(hwnd) {
                         dismiss(hwnd);
+                        if matches!(tool.action, tools::Operation::Web(_))
+                            && let Some(site) =
+                                tool.provider.and_then(|index| self.prefs.web.get(index))
+                        {
+                            site_icons::after_open(site.host());
+                        }
                     } else {
                         self.notice = "Could not complete that action.".into();
                     }

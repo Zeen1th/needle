@@ -28,6 +28,11 @@ Use Settings > Web search to give @ to your preferred site. By default,
 the text. Click Done, then Save changes. Searches stay local until you
 activate a result.
 
+The five built-in website icons work offline. When you open a custom
+website, Needle can request its icon directly from the same host. The
+icon request excludes your query. Cached icons live in the site-icons
+folder under the Needle data folder. A globe marks unavailable icons.
+
 Try =2^10, 10 km to mi, ~uinty, size:>1gb or modified:today. If upgrading
 from before v0.3.0, refresh the index once for size and date filters.
 

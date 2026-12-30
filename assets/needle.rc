@@ -1,6 +1,11 @@
 #include <windows.h>
 #pragma code_page(65001)
 101 ICON "assets\\needle.ico"
+201 ICON "assets\\sites\\google.ico"
+202 ICON "assets\\sites\\youtube.ico"
+203 ICON "assets\\sites\\github.ico"
+204 ICON "assets\\sites\\duckduckgo.ico"
+205 ICON "assets\\sites\\wikipedia.ico"
 
 102 DIALOGEX 0, 0, 470, 340
 STYLE DS_SETFONT | DS_CENTER | WS_POPUP | WS_CLIPCHILDREN
@@ -21,8 +26,8 @@ BEGIN
 END
 
 1 VERSIONINFO
- FILEVERSION 0,4,1,0
- PRODUCTVERSION 0,4,1,0
+ FILEVERSION 0,4,2,0
+ PRODUCTVERSION 0,4,2,0
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_APP
 BEGIN
@@ -31,9 +36,9 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "FileDescription", "Needle Search"
-            VALUE "FileVersion", "0.4.1"
+            VALUE "FileVersion", "0.4.2"
             VALUE "ProductName", "Needle"
-            VALUE "ProductVersion", "0.4.1"
+            VALUE "ProductVersion", "0.4.2"
             VALUE "OriginalFilename", "Needle Search.exe"
         END
     END

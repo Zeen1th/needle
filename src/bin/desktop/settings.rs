@@ -564,6 +564,7 @@ impl<'a> Dialog<'a> {
                     &site.name,
                     "\u{E774}",
                     Row {
+                        website: true,
                         shortcut: modes::key_label(&site.key),
                         detail: site.host().to_owned(),
                     },
@@ -578,6 +579,7 @@ impl<'a> Dialog<'a> {
                     name,
                     PAGES[self.page].1,
                     Row {
+                        website: false,
                         shortcut: key.to_owned(),
                         detail: path.parent().unwrap_or(path).display().to_string(),
                     },

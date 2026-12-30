@@ -8,7 +8,7 @@ pub struct Tool {
     pub detail: String,
     pub icon: &'static str,
     pub action: Operation,
-    // Only picker rows point into the saved website list.
+    // Keep the source of website actions separate from their display text.
     pub provider: Option<usize>,
 }
 pub enum Operation {
@@ -198,12 +198,14 @@ pub fn results(raw: &str, prefs: &Preferences, clips: &[String]) -> Option<Vec<T
             return Some(vec![]);
         }
         let url = site.url.replace("{query}", &encode(term));
-        return Some(vec![Tool::new(
+        let mut result = Tool::new(
             term,
             &format!("Search {} in your browser", site.name),
             "\u{E774}",
             Web(url),
-        )]);
+        );
+        result.provider = prefs.web.iter().position(|s| s.key == site.key);
+        return Some(vec![result]);
     }
     let raw = raw.trim();
     if raw.is_empty() {
@@ -213,37 +215,41 @@ pub fn results(raw: &str, prefs: &Preferences, clips: &[String]) -> Option<Vec<T
     if let Some(filter) = lower.strip_prefix('?') {
         let filter = filter.trim();
         let mut out = vec![];
-        let mut entry = |title: &str, detail: &str, icon: &'static str, action: String| {
-            if title.to_lowercase().contains(filter) || detail.to_lowercase().contains(filter) {
-                out.push(Tool::new(title, detail, icon, Insert(action)));
-            }
-        };
+        let mut entry =
+            |title: &str, detail: &str, icon: &'static str, action: String, provider| {
+                if title.to_lowercase().contains(filter) || detail.to_lowercase().contains(filter) {
+                    let mut tool = Tool::new(title, detail, icon, Insert(action));
+                    tool.provider = provider;
+                    out.push(tool);
+                }
+            };
         for (title, prefix, icon) in [
             ("Calculator", "=", "\u{E8EF}"),
             ("Unit conversion", "10 km to mi", "\u{E8AB}"),
             ("Clipboard history", "clip:", "\u{E77F}"),
             ("Saved commands", "cmd:", "\u{E756}"),
         ] {
-            entry(title, prefix, icon, prefix.into());
+            entry(title, prefix, icon, prefix.into(), None);
         }
-        for site in &prefs.web {
+        for (index, site) in prefs.web.iter().enumerate() {
             entry(
                 &format!("Search {}", site.name),
                 &modes::key_label(&site.key),
                 "\u{E774}",
                 modes::gesture(&site.key),
+                Some(index),
             );
         }
         for (idx, (title, _, icon)) in modes::FILTERS.iter().enumerate() {
             let k = &prefs.search_keys[idx];
-            entry(title, &modes::key_label(k), icon, modes::gesture(k));
+            entry(title, &modes::key_label(k), icon, modes::gesture(k), None);
         }
         for (title, prefix) in [
             ("Similar names", "~"),
             ("Large files", "size:>1gb "),
             ("Modified today", "modified:today "),
         ] {
-            entry(title, prefix, "\u{E721}", prefix.into());
+            entry(title, prefix, "\u{E721}", prefix.into(), None);
         }
         return Some(out);
     }
@@ -366,6 +372,13 @@ mod tests {
         assert_eq!(
             results("d foo & bar", &p, &[]).unwrap()[0].value(),
             "https://docs.rs/releases/search?query=foo%20%26%20bar&lang=en"
+        );
+        assert_eq!(results("d foo", &p, &[]).unwrap()[0].provider, Some(0));
+        assert_eq!(results("?docs", &p, &[]).unwrap()[0].provider, Some(0));
+        assert!(
+            results("?calculator", &p, &[]).unwrap()[0]
+                .provider
+                .is_none()
         );
         assert!(results("d ", &p, &[]).unwrap().is_empty());
         assert!(results("web:old", &p, &[]).is_none());

@@ -161,7 +161,7 @@ impl Drop for Instance {
 }
 
 // Icon handles may be drawn by another thread in this process. Each handle has one owner.
-pub struct Icon(usize);
+pub struct Icon(pub(super) usize);
 impl Icon {
     pub fn get(&self) -> HICON {
         self.0 as HICON

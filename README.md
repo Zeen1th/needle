@@ -45,7 +45,7 @@ Type `@` to see your saved websites. Google appears first on a fresh installatio
 - Choose a website with **↑** or **↓**. You can do this before or after typing your query.
 - With a query, **Enter** or a click searches the selected site in your browser. Press **Tab** on another website to keep editing the query in that site's search mode.
 - With no query, click another site or select it and press **Enter** to start typing there.
-- Use a direct shortcut like `yt:rust tutorial` to skip the list. Website suggestions and icons are local. Needle sends nothing to a website as you type.
+- Use a direct shortcut like `yt:rust tutorial` to skip the list. Needle sends nothing to a website as you type.
 
 <p align="center">
   <img src="docs/web-search.png" width="640" alt="A YouTube search ready to open in the browser">
@@ -60,6 +60,12 @@ Open **Settings → Web search** and choose a website to change its shortcut, na
 | Search URL | `https://docs.rs/releases/search?query={query}` |
 
 Choose **Done**, then **Save changes**. Type `rs serde` to try the example. Use an HTTPS address with one `{query}` placeholder. Needle encodes the text before opening the URL. Use **Remove** in a site's editor to delete it. **Restore defaults** replaces the list with the five built-in sites. **Cancel** closes the editor or discards the settings draft.
+
+#### Website icons
+
+Google, DuckDuckGo, YouTube, GitHub and Wikipedia use their [own icons](assets/sites/NOTICE.txt), bundled with the launcher. They work offline in the website list, direct searches, tools and Settings.
+
+When you open a custom website, Needle can fetch its `/favicon.ico` directly from the same host in the background. The icon request omits your search text, cookies and credentials. Needle reuses the local copy on later visits. A globe appears when an icon is unavailable. To clear downloaded icons, quit Needle and remove the `site-icons` folder inside its data directory.
 
 ### General and locations
 

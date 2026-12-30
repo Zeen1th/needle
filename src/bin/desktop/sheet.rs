@@ -83,7 +83,11 @@ pub enum Style {
     Toggle(bool),
     Drop,
     Close,
-    Row { shortcut: String, detail: String },
+    Row {
+        shortcut: String,
+        detail: String,
+        website: bool,
+    },
     Remove,
     Field(String),
 }
@@ -103,6 +107,7 @@ impl Item {
             Style::Row {
                 ref shortcut,
                 ref detail,
+                ..
             } => format!("{}, {detail}, {shortcut}", self.title),
             _ => self.title.clone(),
         }
@@ -298,11 +303,19 @@ impl Sheet {
                     if *on { p.contrast } else { fill },
                 );
             }
-            Row { shortcut, detail } => {
+            Row {
+                shortcut,
+                detail,
+                website,
+            } => {
                 if hot || pressed {
                     self.round(rect, 8, highlight);
                 }
-                self.center([x + 2, y, x + 38, b], item.icon, 4, p.secondary);
+                if *website {
+                    site_icons::draw(&self.c, detail, x + 20, (y + b) / 2, 28);
+                } else {
+                    self.center([x + 2, y, x + 38, b], item.icon, 4, p.secondary);
+                }
                 let w = (shortcut.chars().count() as i32 * 8 + 19).clamp(42, 178);
                 let end = r - 56 - w;
                 self.text([x + 45, y + 3, end, y + 26], title, 1, ink);

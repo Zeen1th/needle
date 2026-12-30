@@ -16,6 +16,7 @@
 /building.lock
 /history.json*
 /settings.json*
+/site-icons/
 /last-update-check
 /updates.json*
 /.idea/

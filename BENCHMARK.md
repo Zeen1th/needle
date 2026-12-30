@@ -2,6 +2,12 @@
 
 These are measurements from one Windows x64 machine with about 10.4 million indexed entries. Results depend on the query set, disk, Windows cache, number of matching paths and current load. The desktop measurements include the search engine. The Settings window was closed during these samples. The historical comparison measures the CLI engine separately.
 
+## Website icons in v0.4.2
+
+The isolated desktop test started with a temporary three-entry index and the five built-in websites. Before typing `@`, the launcher used 2.96 MiB private and 14.77 MiB total resident. Showing the five icons brought those readings to 3.00 MiB and 14.89 MiB. The difference covers the entire picker, including text and website rows. It is a single sample with rounded readings.
+
+A separate v0.4.2 run on a 10,417,268-entry index used 9.84 MiB private and 155.57 MiB total resident after the search set. The extra pages touched by file searches are independent of the small website icon cache. For the idle comparison, see the earlier run below.
+
 ## Desktop memory
 
 The v0.4.0 release launcher ran in the background against an existing index. A test queried its process memory counters at five points. All values use MiB, where 1 MiB equals 1,048,576 bytes.

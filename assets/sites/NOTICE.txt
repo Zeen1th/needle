@@ -1,0 +1,21 @@
+Website icons
+
+The following favicons identify their respective services in Needle.
+The names and artwork belong to their respective owners. Their inclusion
+does not imply endorsement or affiliation.
+
+Google
+https://www.google.com/favicon.ico
+
+DuckDuckGo
+https://duckduckgo.com/static-assets/favicons/favicon.ico
+
+YouTube
+https://www.youtube.com/s/desktop/ee47b5e0/img/favicon_32x32.png
+The original 32-pixel PNG is stored as a single frame in a Windows ICO file.
+
+GitHub
+https://github.com/favicon.ico
+
+Wikipedia
+https://en.wikipedia.org/static/favicon/wikipedia.ico

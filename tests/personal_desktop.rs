@@ -244,6 +244,10 @@ fn opens_a_test_stub_then_recalls_and_stars_it_across_restarts() {
     )
     .unwrap();
     let app = Launcher::start(&home);
+    app.sample("Temporary index before web icons");
+    app.type_query("@");
+    app.expect_text("");
+    app.sample("Temporary index with five website icons");
     // Only the body of a scoped search belongs to the native edit field.
     for (query, body) in [
         ("!", ""),

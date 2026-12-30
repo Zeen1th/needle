@@ -59,6 +59,7 @@ The data directory defaults to `%LOCALAPPDATA%\NeedleSearch`. See [the CLI guide
 | `updates.json` | Best-effort live changes and missed-event flag |
 | `settings.json` | Desktop shortcut, search keys, websites, aliases, commands, theme, history and maintenance preferences |
 | `history.json` | Favorites and successful opens, outside the generation |
+| `site-icons/site-<host>.ico` | Cached custom website icons, outside the generation |
 
 A rebuild validates a new generation before replacing `CURRENT`. Existing readers can keep their previous mapping while files are retired. The launcher detects a replacement on its next query. The desktop replaces its cancellable directory watchers when the roots or exclusions change. Refreshes require free disk space for both generations and intermediate sorted runs.
 
@@ -70,7 +71,11 @@ If the watcher reports missed events, the age threshold can be bypassed. After a
 
 ## Desktop tools
 
-[Search modes](../src/bin/desktop/modes.rs) match a leading gesture and separate the mode label from the native edit field. The launcher reconstructs the standard query for the search worker, history and completion. Website shortcuts expand into HTTPS search templates and open through the Windows shell on activation. The renderer and tools menu read the same definitions. Existing preferences inherit default shortcuts and websites through Serde. The `@` picker uses the explicitly assigned website or falls back to the `web:` entry if `@` is free. An explicit file or history shortcut takes priority. The launcher draws local website icons and opens a URL only when a result is activated. No index schema change is required for v0.4.1.
+[Search modes](../src/bin/desktop/modes.rs) match a leading gesture and separate the mode label from the native edit field. The launcher reconstructs the standard query for the search worker, history and completion. Website shortcuts expand into HTTPS search templates and open through the Windows shell on activation. The renderer and tools menu read the same definitions. Existing preferences inherit default shortcuts and websites through Serde. The `@` picker uses the explicitly assigned website or falls back to the `web:` entry if `@` is free. An explicit file or history shortcut takes priority. The launcher draws local website icons and opens a URL only when a result is activated. No index schema change is required for v0.4.2.
+
+[Website icons](../src/bin/desktop/site_icons.rs) use the Windows resources in [assets/sites](../assets/sites/NOTICE.txt) for the five built-ins. The UI thread shares a cache of up to 16 entries between the launcher and Settings. Eviction releases the associated icon handle. A successful browser launch can start a short-lived worker for a missing custom icon. WinHTTP is delay-loaded. The worker requests `/favicon.ico` over HTTPS and permits one redirect on the same host. It accepts ICO or square PNG data, checks the 128 KiB limit and tests the temporary file with the Windows icon loader before renaming it. Failed lookups use a globe.
+
+The ordinary test suite works offline. To explicitly test the docs.rs favicon download, redirect and temporary cache, run `cargo test --release --locked --bin needle-desktop site_icons::tests::live_custom_icon -- --ignored`.
 
 [Tool dispatch](../src/bin/desktop/tools.rs) routes the calculator, web providers, clipboard and named commands outside file history. [Clipboard history](../src/bin/desktop/clipboard.rs) attaches a Windows listener only when enabled. [Preview](../src/bin/desktop/preview.rs) uses GDI+ on demand. The [update helper](../tools/Update.ps1) is embedded in the desktop executable. The confirmation prompt precedes the download. The helper extracts only named binaries, checks the desktop version and keeps rollback copies during replacement.
 
