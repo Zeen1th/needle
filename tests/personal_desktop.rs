@@ -244,6 +244,19 @@ fn opens_a_test_stub_then_recalls_and_stars_it_across_restarts() {
     )
     .unwrap();
     let app = Launcher::start(&home);
+    app.expect_text("");
+    app.type_query("25-2");
+    // Queue edits after Escape to prove that the draft survived the hide.
+    app.key(VK_ESCAPE as usize);
+    app.key(VK_END as usize);
+    for c in "+7".encode_utf16() {
+        unsafe {
+            assert_ne!(PostMessageW(app.edit, WM_CHAR, c as usize, 0), 0);
+        }
+    }
+    app.expect_text("25-2+7");
+    assert!(!History::load(&home).unwrap().has_recent());
+    app.type_query("");
     app.sample("Temporary index before web icons");
     app.type_query("@");
     app.expect_text("");
@@ -288,6 +301,7 @@ fn opens_a_test_stub_then_recalls_and_stars_it_across_restarts() {
     println!("Waiting for the test app to open");
     wait_until(|| hub.0.with_extension("opened").exists());
     wait_until(|| History::load(&home).unwrap().has_recent());
+    app.expect_text("");
     app.expect_tab("unity", "Unity Hub.exe");
     app.expect_tab("recent: uni", "Unity Hub.exe");
     app.type_query("exe:unity");
@@ -296,6 +310,7 @@ fn opens_a_test_stub_then_recalls_and_stars_it_across_restarts() {
     drop(app);
 
     let app = Launcher::start(&home);
+    app.expect_text("");
     app.expect_tab("fav:uni", "Unity Hub.exe");
     app.type_query("");
     app.star();
@@ -344,9 +359,8 @@ fn measure_local_index() {
     app.type_query("PowerToys");
     app.sample("After searches");
     app.key(27);
-    wait_until(|| unsafe {
-        IsWindowVisible(app.window) == 0 && SendMessageW(app.edit, WM_GETTEXTLENGTH, 0, 0) == 0
-    });
+    wait_until(|| unsafe { IsWindowVisible(app.window) == 0 });
+    app.expect_text("PowerToys");
     if std::env::var_os("NEEDLE_MEASURE_IDLE").is_some() {
         sleep(Duration::from_secs(52));
         app.sample("After 52 s idle");

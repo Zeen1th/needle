@@ -9,6 +9,11 @@ https://github.com/Zeen1th/needle
 Ctrl+Shift+Space opens Needle. If the shortcut is busy at launch, try
 Ctrl+Alt+F or double-click the EXE again. There is no tray icon.
 
+Hide Needle with the shortcut, Esc, Alt+F4 or a click outside. Reopen
+it to see your unfinished search. Type to replace the selected text or
+press End to keep editing. The draft lasts until you clear it or quit.
+Copying a calculation keeps the expression available.
+
 Open Settings with Ctrl+, or click the gear. You can change locations,
 set the shortcut, enable Start with Windows and control history and automatic
 maintenance. Turn startup off before moving or removing the EXE.

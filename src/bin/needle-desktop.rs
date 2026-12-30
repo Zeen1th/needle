@@ -382,6 +382,20 @@ impl View {
     fn len(&self) -> usize {
         self.page.hits.len() + self.tools.len()
     }
+    fn finish_action(&self, hwnd: HWND) {
+        hide(hwnd);
+        // Keep a calculation or conversion available after copying its result.
+        let calculation = self
+            .tools
+            .get(self.selected)
+            .is_some_and(|tool| matches!(tool.action, tools::Operation::Copy(_)))
+            && !self.mode.as_ref().is_some_and(|mode| mode.code == "clip:");
+        if !calculation {
+            unsafe {
+                SetWindowTextW(GetDlgItem(hwnd, 1), w!(""));
+            }
+        }
+    }
     fn copy(&mut self, hwnd: HWND) {
         if !self.can_act(hwnd) {
             return;
@@ -396,7 +410,7 @@ impl View {
             return;
         };
         if clipboard::copy(hwnd, text) {
-            dismiss(hwnd);
+            self.finish_action(hwnd);
         } else {
             self.notice = "Clipboard is busy. Try again.".into();
         }
@@ -593,7 +607,7 @@ impl View {
                 },
                 _ => {
                     if tool.activate(hwnd) {
-                        dismiss(hwnd);
+                        self.finish_action(hwnd);
                         if matches!(tool.action, tools::Operation::Web(_))
                             && let Some(site) =
                                 tool.provider.and_then(|index| self.prefs.web.get(index))
@@ -609,7 +623,7 @@ impl View {
         }
         if let Some(hit) = self.page.hits.get(self.selected) {
             if native::open(hwnd, hit, action) {
-                dismiss(hwnd);
+                self.finish_action(hwnd);
                 if action == Action::Launch && self.prefs.remember {
                     let query = self.engine_query().into_owned();
                     Arc::make_mut(&mut self.history).record(&query, hit);
@@ -679,6 +693,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 SetDCBrushColor(wp as HDC, rgb(BG));
                 GetStockObject(DC_BRUSH) as isize
             }
+            // Alt+F4 hides the launcher. Explicit Quit and --quit still exit.
+            WM_SYSCOMMAND if wp & 0xfff0 == SC_CLOSE as usize => {
+                hide(hwnd);
+                0
+            }
             WM_ACTIVATE if wp & 0xffff == WA_INACTIVE as usize => {
                 PostMessageW(hwnd, HIDE, 0, 0);
                 0
@@ -728,11 +747,11 @@ fn set_query(hwnd: HWND, value: &str) {
         SetFocus(edit);
     }
 }
-fn dismiss(hwnd: HWND) {
+// The native edit field and the active mode survive a hide. There is no
+// second copy of the draft and nothing to restore from disk.
+fn hide(hwnd: HWND) {
     unsafe {
         ShowWindow(hwnd, SW_HIDE);
-        let edit = GetDlgItem(hwnd, 1);
-        SetWindowTextW(edit, w!(""));
     }
 }
 
@@ -761,8 +780,8 @@ fn present(hwnd: HWND, canvas: &Canvas, view: &View) {
         let edit = GetDlgItem(hwnd, 1);
         SetFocus(edit);
         SendMessageW(edit, EM_SETSEL, 0, -1);
-        if view.input.is_empty() && !view.page.hits.is_empty() {
-            // Recheck cached items that may have moved while the window was hidden.
+        if view.tools.is_empty() && (!view.input.is_empty() || !view.page.hits.is_empty()) {
+            // Recheck local results, including searches which previously had no hits.
             PostMessageW(hwnd, EDITED, 0, 0);
         }
     }
@@ -904,8 +923,8 @@ fn run() -> Result<()> {
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             match msg.message {
                 WM_HOTKEY if msg.wParam == binding.id as usize => {
-                    if IsWindowVisible(hwnd) != 0 && GetForegroundWindow() == hwnd {
-                        dismiss(hwnd);
+                    if IsWindowVisible(hwnd) != 0 {
+                        hide(hwnd);
                     } else {
                         present(hwnd, &canvas, &view);
                     }
@@ -914,7 +933,7 @@ fn run() -> Result<()> {
                     view.pressed = None;
                     view.pointer = None;
                     if GetForegroundWindow() != hwnd {
-                        dismiss(hwnd);
+                        hide(hwnd);
                     }
                 }
                 SHOW => present(hwnd, &canvas, &view),
@@ -939,7 +958,7 @@ fn run() -> Result<()> {
                 }
                 MISSED => view.page.missed = true,
                 CONFIGURE => {
-                    dismiss(hwnd);
+                    hide(hwnd);
                     match settings::show(
                         hwnd,
                         &home,
@@ -948,6 +967,12 @@ fn run() -> Result<()> {
                         view.refresh.is_some(),
                     ) {
                         Ok(Some(saved)) => {
+                            // Don't silently redirect an existing web draft to another site.
+                            if view.mode.as_ref().is_some_and(|mode| mode.web)
+                                && view.prefs.web != saved.prefs.web
+                            {
+                                view.remove_mode(hwnd);
+                            }
                             view.prefs = saved.prefs;
                             LIGHT.set(view.prefs.light);
                             let dark = i32::from(!view.prefs.light);
@@ -1148,7 +1173,7 @@ fn run() -> Result<()> {
                         {
                             view.remove_mode(hwnd)
                         }
-                        VK_ESCAPE => dismiss(hwnd),
+                        VK_ESCAPE => hide(hwnd),
                         VK_C if ctrl && GetKeyState(VK_MENU as i32) >= 0 => {
                             let range = SendMessageW(
                                 edit,

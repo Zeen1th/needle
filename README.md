@@ -16,6 +16,12 @@ The standalone launcher uses native Windows controls and a disk-backed index. It
 2. Double-click **Needle Search.exe**. On the first run, keep your user folder or choose the folders and drives you want to search. Remove overlapping locations. Add any folders to exclude.
 3. Select **Build index**. The search bar opens when the scan finishes. Whole drives can take several minutes. Press **Esc** to hide the launcher.
 
+### Resume a search
+
+Hide Needle with **Ctrl+Shift+Space**, **Esc**, **Alt+F4** or a click outside. Reopen it to see your last search and active mode. The text is selected. Type to replace it or press **End** to keep editing. For example, type `25-2`, hide Needle and reopen it. Press **End** and type `+7` to change the result from 23 to 30.
+
+Copying a calculation or conversion keeps the expression available. Opening a file or website clears the completed query. Unfinished searches stay in memory until you clear them or quit Needle. They are separate from the history of successful file launches.
+
 ## Settings
 
 Open the search bar and press **Ctrl+,** or click the **gear**. The arrow beside it opens the menu, also available with **F10**. You can also double-click the EXE to reach a running launcher. The app stays out of the notification area.
@@ -100,7 +106,7 @@ The [optional CLI](docs/CLI.md) also supports `.\needle.exe index "$HOME" --excl
 | ? | Browse tools, search providers and example filters |
 | Ctrl+A | Select the search text |
 | Backspace at the beginning | Remove the active search mode and keep the text |
-| Esc or click outside | Clear the search and hide the window |
+| Esc, Alt+F4 or click outside | Hide the window and keep your current search |
 | Gear | Open Settings |
 | Arrow beside the gear or F10 | Check memory and search time, manage history, refresh or quit |
 
