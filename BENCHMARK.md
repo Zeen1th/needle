@@ -1,26 +1,26 @@
 # Measuring Needle
 
-These are measurements from one Windows x64 machine with about 10.4 million indexed entries. Results depend on the query set, disk, Windows cache, number of matching paths and current load. The desktop measurements include the search engine. The historical comparison measures the CLI engine separately.
+These are measurements from one Windows x64 machine with about 10.4 million indexed entries. Results depend on the query set, disk, Windows cache, number of matching paths and current load. The desktop measurements include the search engine. The Settings window was closed during these samples. The historical comparison measures the CLI engine separately.
 
 ## Desktop memory
 
-The v0.3.0 release launcher ran in the background against an existing index. A test queried its process memory counters at five points. All values use MiB, where 1 MiB equals 1,048,576 bytes.
+The v0.4.0 release launcher ran in the background against an existing index. A test queried its process memory counters at five points. All values use MiB, where 1 MiB equals 1,048,576 bytes.
 
 | Moment | Private resident | Total resident | Private commit |
 | --- | ---: | ---: | ---: |
-| Startup | 4.24 | 19.41 | 8.70 |
-| After a search for `unity` | 6.34 | 34.16 | 11.83 |
-| After the search set | 7.56 | 154.04 | 13.26 |
-| After 52 seconds idle | 7.55 | 37.45 | 12.04 |
-| After tools and filters | 7.66 | 152.28 | 13.35 |
+| Startup | 8.22 | 33.65 | 13.66 |
+| After a search for `unity` | 8.52 | 36.28 | 14.02 |
+| After the search set | 9.71 | 156.13 | 16.32 |
+| After 52 seconds idle | 9.71 | 39.58 | 15.09 |
+| After tools and filters | 9.75 | 154.42 | 16.29 |
 
-The [previous v0.2.0 run](https://github.com/Zeen1th/needle/blob/v0.2.0/BENCHMARK.md) measured 9.62 MiB private and 155.75 MiB total resident after the same search set. The index and pending live changes differ between runs. These samples do not establish a guaranteed reduction or upper bound.
+The [previous v0.3.0 run](https://github.com/Zeen1th/needle/blob/v0.3.0/BENCHMARK.md) measured 7.56 MiB private and 154.04 MiB total resident after the same search set. The index and pending live changes differ between runs. These samples do not establish a guaranteed reduction or upper bound.
 
 **Why can two memory numbers look so different?** The private working set counts resident pages unique to the process. The total working set includes the private portion plus resident shareable pages, including memory-mapped index data and libraries. Private commit measures private committed memory, which can include pages outside RAM. These columns overlap. Do not add them.
 
-The process peaked at 154.45 MiB of total working set during the run. A simple name search can touch only a small range of the index. Searches with few results may scan most of the lowercase name stream. The launcher releases the index mapping after about 45–50 seconds without a query. This lowers the resident total at the cost of reopening the mapping next time.
+The process peaked at 156.56 MiB of total working set during the run. A simple name search can touch only a small range of the index. Searches with few results may scan most of the lowercase name stream. The launcher releases the index mapping after about 45–50 seconds without a query. This lowers the resident total at the cost of reopening the mapping next time.
 
-To reproduce, build an index, quit Needle and run `.\tools\Test-Desktop.ps1 -MeasureIdle` from the project folder. The test uses a hidden window, the [24 fixed queries](tools/queries.txt) and two follow-ups after the first search. It samples the launcher, excluding the test harness, indexer and system file cache. The last sample follows typo searches, size and date filters, unit conversion, arithmetic and the tool menu. The 10,388,990-entry index used an additional 118.89 MiB on disk for the size and date table. A rare or absent attribute match can bring more of those pages into memory. The search menu times the engine's last query separately from icon loading and painting.
+To reproduce, build an index, quit Needle and run `.\tools\Test-Desktop.ps1 -MeasureIdle` from the project folder. The test uses a hidden window, the [24 fixed queries](tools/queries.txt) and two follow-ups after the first search. It samples the launcher, excluding the test harness, indexer and system file cache. The last sample follows typo searches, size and date filters, unit conversion, arithmetic and the tool menu. The 10,393,651-entry index used an additional 118.95 MiB on disk for the size and date table. A rare or absent attribute match can bring more of those pages into memory. The search menu times the engine's last query separately from icon loading and painting.
 
 ## Earlier engine comparison with Everything
 

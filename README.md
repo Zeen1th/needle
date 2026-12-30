@@ -20,14 +20,47 @@ The standalone launcher uses native Windows controls and a disk-backed index. It
 
 Open the search bar and press **Ctrl+,** or choose **… → Settings**. You can also double-click the EXE to reach a running launcher. The app stays out of the notification area.
 
-- **Search in** and **Exclude folders** apply to entire folder trees. Saving new locations starts a background rebuild. The previous index remains available until the replacement succeeds. Changing the folder list leaves favorites and history intact. Matching exclusions hide items in both personal lists and the additional shortcut search.
+<p align="center">
+  <img src="docs/settings.png" width="760" alt="Web search settings with built-in websites and an example Rust documentation shortcut">
+</p>
+
+### Search modes
+
+Type `!` at the start of a search. A **Folders** label appears and the cursor moves next to it. Type a name immediately or add a space first. **Ctrl+A** selects just the name. Click the label or press **Backspace** at the start of the name to remove the mode and keep your text.
+
+<p align="center">
+  <img src="docs/folders.png" width="640" alt="The Folders label beside an empty search box">
+</p>
+
+Open **Settings → Search modes** to change the shortcuts for folders, files, favorites and recent items. For example, use `#` for folders or set the shortcut to `dir` and type `dir` followed by Space. Symbols and prefixes ending in a colon activate immediately. Word shortcuts wait for a space, so `directory` still works as a normal search. **F1** and **?** show the shortcuts you chose. The [CLI](docs/CLI.md) keeps its standard syntax.
+
+### Web search
+
+Try `yt:rust tutorial`. Needle puts **YouTube** beside your query. Press Enter or click the result to open the search in your default browser. Needle sends nothing to the website as you type.
+
+<p align="center">
+  <img src="docs/web-search.png" width="640" alt="A YouTube search ready to open in the browser">
+</p>
+
+Open **Settings → Web search** and choose a website to change its shortcut, name or URL. For a single-key web search, change Google's shortcut from `web:` to `@`. To add another site, choose **Add website** and fill in these three fields.
+
+| Field | Example |
+| --- | --- |
+| Website name | Rust documentation |
+| Shortcut | `rs` |
+| Search URL | `https://docs.rs/releases/search?query={query}` |
+
+Choose **Done**, then **Save changes**. Type `rs serde` to try the example. Use an HTTPS address with one `{query}` placeholder. Needle encodes the text before opening the URL. Use **Remove** in a site's editor to delete it. **Restore defaults** replaces the list with the five built-in sites. **Cancel** closes the editor or discards the settings draft.
+
+### General and locations
+
+- **Search in** and **Excluded** on the Locations page apply to entire folder trees. Saving new locations starts a background rebuild. The previous index remains available until the replacement succeeds. Changing the folder list leaves favorites and history intact. Matching exclusions hide items in both personal lists and the additional shortcut search.
 - **Open Needle** sets the shortcut. Choose a modifier combination and a key, or use **Reset** for Ctrl+Shift+Space. If another app owns the preferred shortcut at launch, Needle tries Ctrl+Alt+F. The search bar shows the active binding. If both are busy, open the EXE and change the shortcut.
 - **Start with Windows** launches Needle silently for your account at sign-in. Keep the extracted files in a stable location. Turn this off before moving or deleting the app and turn it back on at the new location. This control is unavailable in a custom `NEEDLE_HOME` session.
 - **Remember what I open** controls whether new launches are recorded. Disable it to pause learning. Clear previous choices separately from the menu.
 - **Refresh automatically** lets Needle catch changes from when it was closed. Windows notifications handle ordinary file changes. Reconciliation waits for the launcher to be hidden and the computer to be idle. See [the maintenance schedule](docs/DEVELOPMENT.md#automatic-maintenance). Use **… → Refresh index** for an immediate rescan.
-
 - **Ignore names** hides matching entries at any depth. Use `node_modules; .git; *.tmp` to skip dependency folders, Git data and temporary files. Matching a folder skips its entire subtree. These rules apply during indexing and to live, shortcut and history results. Leave blank to keep all names.
-- **Light theme** changes the search bar and results. The default is dark. Native dialogs and menus use Windows colors.
+- **Appearance** switches between light and dark for the launcher and settings. The default is dark. System menus and prompts use Windows colors.
 - **Suggest similar names** enables typo suggestions in ordinary searches. Turn it off to keep unquoted searches literal.
 
 The [optional CLI](docs/CLI.md) also supports `.\needle.exe index "$HOME" --exclude "$HOME\Downloads"`.
@@ -51,6 +84,7 @@ The [optional CLI](docs/CLI.md) also supports `.\needle.exe index "$HOME" --excl
 | Right-click a result | Open, preview, copy its path, reveal, open a terminal or toggle favorite |
 | ? | Browse tools, search providers and example filters |
 | Ctrl+A | Select the search text |
+| Backspace at the beginning | Remove the active search mode and keep the text |
 | Esc or click outside | Clear the search and hide the window |
 | Three dots | Check memory and search time, manage history, refresh or quit |
 
@@ -81,15 +115,15 @@ Search ignores case. Unquoted words can occur in any order. Quotes hold a phrase
 | `modified:7d` or `modified:week` | Today and the six preceding days |
 | `modified:2026-01-15` | Changes on a particular local date |
 
-A leading `!` selects folders. Quote a literal leading exclamation mark, as in `"!Example"`. You can combine a category with a narrower extension list. See [the exact extension groups](src/filters.rs). The `*.ext` form is an extension shortcut. General glob patterns, regex and content searches are outside this version.
+The examples use the default shortcuts. A leading `!` selects folders. Quote a literal leading exclamation mark, as in `"!Example"`. You can combine a category with a narrower extension list. See [the exact extension groups](src/filters.rs). The `*.ext` form is an extension shortcut. General glob patterns, regex and content searches are outside this version.
 
-**Upgrading an existing index** requires one **… → Refresh index** to enable size and date filters. These filters use the last scan plus new live entries. Refresh to catch files modified in place since that scan. Supported size comparisons are `>`, `>=`, `<`, `<=` and `=`. Bare numbers mean bytes. KB through TB use powers of 1024 for file size searches.
+**Upgrading an index from before v0.3.0** requires one **… → Refresh index** to enable size and date filters. These filters use the last scan plus new live entries. Refresh to catch files modified in place since that scan. Supported size comparisons are `>`, `>=`, `<`, `<=` and `=`. Bare numbers mean bytes. KB through TB use powers of 1024 for file size searches.
 
 For one unquoted word of 4–32 ASCII letters or digits, Needle can suggest an app when no result starts with your input. If no literal results appear, it also tries indexed name prefixes. It considers one insertion, deletion, substitution or pair of transposed adjacent characters. Quote the word to require a literal match. Use `~` to request suggestions directly. The result list is bounded.
 
 ## Tools and shortcuts
 
-Type **?** to browse tools. Use the arrow keys and Enter to insert a shortcut.
+Type **?** to browse tools, then type a few letters to filter the list. Use the arrow keys and Enter to choose a tool or website. The list includes your custom websites and search modes.
 
 | Input | Action |
 | --- | --- |
@@ -102,7 +136,9 @@ Type **?** to browse tools. Use the arrow keys and Enter to insert a shortcut.
 
 Web searches open the encoded query in your default browser only when you select the action. The calculator uses floating-point arithmetic. Quote a filename such as `"2026-01"` to search for it literally.
 
-**Aliases and commands** are in Settings. Put each assignment on its own line using full paths without quotes. Save both dialogs. A file, folder or shortcut alias like `uh = C:\Apps\Unity Hub.exe` puts the target first when you type `uh`. Use the actual path on your PC. For commands, enter a trusted EXE, PS1, CMD or BAT file. For example, `build = C:\Tools\build.ps1 | release` passes one fixed argument. Separate additional arguments with `|`. Search text only narrows the list. Needle asks before running a command. Settings are local plain text, so keep secrets out of arguments.
+**Aliases** let you choose a short name for an application, file or folder. Open **Settings → Aliases**, add an alias named `uh` and enter the full path to Unity Hub on your PC without quotes. Choose **Done**, then **Save changes**. Typing `uh` puts that target first.
+
+**Commands** work with a trusted EXE, PS1, CMD or BAT file. In **Settings → Commands**, use a name like `build` and enter `C:\Tools\build.ps1 | release` to pass one fixed argument. Separate additional arguments with `|`. Search text only narrows the list. Needle asks before running a command. Settings are local plain text, so keep secrets out of arguments.
 
 **Preview** shows path, modification time, size for files and a read-only sample for text, common images and folders. It reads up to 16 KiB of text or 64 folder names. Image previews support PNG, JPEG, GIF, BMP and TIFF below 16 MiB and up to 24 megapixels. Linked and offline entries show metadata only.
 
@@ -120,7 +156,7 @@ Only a successful open through Needle trains ranking. Hovering, accepting a sugg
 
 ## Index, privacy and removal
 
-- **Local data** lives in `%LOCALAPPDATA%\NeedleSearch` by default. The index contains names, paths, sizes, modification times and exclusions. `settings.json` holds your shortcut, theme, tool definitions, maintenance and learning preferences. `history.json` contains starred paths and the last 256 successful opens with their search text. Anyone with access to these files can read them. Keep them out of bug reports.
+- **Local data** lives in `%LOCALAPPDATA%\NeedleSearch` by default. The index contains names, paths, sizes, modification times and exclusions. `settings.json` holds your keyboard shortcut, theme, search modes, website templates, aliases, commands, maintenance and learning preferences. `history.json` contains starred paths and the last 256 successful opens with their search text. Anyone with access to these files can read them. Keep them out of bug reports.
 - **What appears** includes accessible entries under your chosen roots and matching Desktop and Start menu shortcuts. The latter can appear outside those roots. Missing permissions, directory links, invalid Unicode and concurrent changes can affect coverage.
 - **Keeping it fresh** relies on Windows directory notifications while Needle runs. Refresh after substantial moves, missed-change warnings or changes made while it was closed. The desktop switches to the completed index and replaces its folder watchers when necessary.
 - **Memory** in the menu shows the process working set, with the private portion where Windows exposes it. Resident mapped pages can increase during broad searches. The launcher releases its index mapping after roughly 45–50 seconds without a query. [See measured examples](BENCHMARK.md).

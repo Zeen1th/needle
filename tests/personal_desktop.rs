@@ -149,6 +149,10 @@ impl Launcher {
 
     fn complete_selection(&self, expected: &str) {
         self.key(9);
+        self.expect_text(expected);
+    }
+
+    fn expect_text(&self, expected: &str) {
         wait_until(|| {
             let mut text = [0u16; 256];
             let len = unsafe {
@@ -240,16 +244,26 @@ fn opens_a_test_stub_then_recalls_and_stars_it_across_restarts() {
     )
     .unwrap();
     let app = Launcher::start(&home);
+    // Only the body of a scoped search belongs to the native edit field.
+    for (query, body) in [
+        ("!", ""),
+        ("!unity", "unity"),
+        ("?google", "google"),
+        ("yt:demo", "demo"),
+    ] {
+        app.type_query(query);
+        app.expect_text(body);
+    }
     app.type_query("uh");
     app.star();
     wait_until(|| History::load(&home).unwrap().is_favorite(&hub));
     app.star();
     wait_until(|| !History::load(&home).unwrap().is_favorite(&hub));
-    app.expect_tab("! uni", "! Unity Project");
-    app.expect_tab("exe:unity", "exe:Unity A.exe");
+    app.expect_tab("! uni", "Unity Project");
+    app.expect_tab("exe:unity", "Unity A.exe");
     app.type_query("exe:unity");
     app.key(40);
-    app.complete_selection("exe:Unity Hub.exe");
+    app.complete_selection("Unity Hub.exe");
     app.type_query("exe:unity");
     app.key(40);
     unsafe {
@@ -259,7 +273,7 @@ fn opens_a_test_stub_then_recalls_and_stars_it_across_restarts() {
         PostMessageW(app.window, WM_MOUSEMOVE, 0, point);
         SetThreadDpiAwarenessContext(old);
     }
-    app.complete_selection("exe:Unity A.exe");
+    app.complete_selection("Unity A.exe");
     assert!(!History::load(&home).unwrap().has_recent());
     // exe: restricts the only launch in this test to the isolated test binaries.
     app.type_query("exe:unity");
@@ -269,18 +283,18 @@ fn opens_a_test_stub_then_recalls_and_stars_it_across_restarts() {
     wait_until(|| hub.0.with_extension("opened").exists());
     wait_until(|| History::load(&home).unwrap().has_recent());
     app.expect_tab("unity", "Unity Hub.exe");
-    app.expect_tab("recent: uni", "recent: Unity Hub.exe");
+    app.expect_tab("recent: uni", "Unity Hub.exe");
     app.type_query("exe:unity");
     app.star();
     wait_until(|| History::load(&home).unwrap().is_favorite(&hub));
     drop(app);
 
     let app = Launcher::start(&home);
-    app.expect_tab("fav:uni", "fav:Unity Hub.exe");
+    app.expect_tab("fav:uni", "Unity Hub.exe");
     app.type_query("");
     app.star();
     wait_until(|| !History::load(&home).unwrap().is_favorite(&hub));
-    app.expect_tab("exe:unity", "exe:Unity Hub.exe");
+    app.expect_tab("exe:unity", "Unity Hub.exe");
     let next = dir.path().join("next");
     fs::create_dir_all(next.join("Replacement folder")).unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_needle-desktop"))
@@ -292,10 +306,10 @@ fn opens_a_test_stub_then_recalls_and_stars_it_across_restarts() {
         .output()
         .unwrap();
     assert!(result.status.success());
-    app.expect_tab("! replace", "! Replacement folder");
+    app.expect_tab("! replace", "Replacement folder");
     fs::create_dir(next.join("Fresh project")).unwrap();
     sleep(Duration::from_millis(200));
-    app.expect_tab("! fresh", "! Fresh project");
+    app.expect_tab("! fresh", "Fresh project");
     drop(app);
 }
 

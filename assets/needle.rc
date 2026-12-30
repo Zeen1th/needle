@@ -2,61 +2,10 @@
 #pragma code_page(65001)
 101 ICON "assets\\needle.ico"
 
-102 DIALOGEX 0, 0, 374, 366
-STYLE DS_SETFONT | DS_CENTER | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Needle settings"
+102 DIALOGEX 0, 0, 470, 340
+STYLE DS_SETFONT | DS_CENTER | WS_POPUP | WS_CLIPCHILDREN
 FONT 10, "Segoe UI"
 BEGIN
-    ICON            101, 110, 13, 11, 22, 22
-    LTEXT           "Search locations", 111, 44, 10, 314, 11
-    LTEXT           "Choose folders or drives. Changing this list rebuilds the index.", 112, 44, 24, 318, 15
-    LTEXT           "&Search in", -1, 14, 46, 158, 12
-    LTEXT           "&Exclude folders", -1, 192, 46, 160, 12
-    LISTBOX         120, 14, 61, 168, 66, WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT
-    PUSHBUTTON      "Add folder...", 121, 14, 132, 78, 18
-    PUSHBUTTON      "Remove", 122, 96, 132, 64, 18
-    LISTBOX         130, 192, 61, 168, 66, WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT
-    PUSHBUTTON      "Add folder...", 131, 192, 132, 78, 18
-    PUSHBUTTON      "Remove", 132, 274, 132, 64, 18
-    LTEXT           "Ignore names", -1, 14, 159, 71, 13
-    EDITTEXT        155, 90, 156, 270, 17, ES_AUTOHSCROLL
-    LTEXT           "Separate with semicolons, e.g. node_modules; .git; *.tmp", -1, 90, 175, 270, 12
-    CONTROL         "", -1, "Static", SS_ETCHEDHORZ, 14, 191, 346, 1
-    LTEXT           "Open &Needle", -1, 14, 208, 75, 12
-    COMBOBOX        140, 98, 204, 92, 88, WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL
-    LTEXT           "+", -1, 195, 207, 9, 12
-    COMBOBOX        141, 207, 204, 69, 110, WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL
-    PUSHBUTTON      "Reset", 142, 295, 203, 65, 18
-    AUTOCHECKBOX    "Start with &Windows", 150, 14, 229, 160, 14
-    AUTOCHECKBOX    "Remember what I &open", 151, 192, 229, 168, 14
-    AUTOCHECKBOX    "&Refresh automatically when idle", 152, 14, 248, 174, 14
-    AUTOCHECKBOX    "Light theme", 156, 192, 248, 165, 14
-    AUTOCHECKBOX    "Suggest similar names", 157, 14, 267, 170, 14
-    AUTOCHECKBOX    "Clipboard text history (in memory)", 158, 192, 267, 175, 14
-    AUTOCHECKBOX    "Check GitHub for updates daily", 159, 14, 286, 170, 14
-    PUSHBUTTON      "Aliases and commands...", 160, 192, 284, 168, 18
-    LTEXT           "Settings are available from the search bar with Ctrl + comma.", 153, 14, 309, 346, 18
-    CONTROL         "", -1, "Static", SS_ETCHEDHORZ, 14, 329, 346, 1
-    CONTROL         "", 154, "msctls_progress32", 0x08 | WS_DISABLED, 14, 344, 176, 6
-    DEFPUSHBUTTON   "Save", IDOK, 202, 337, 76, 21
-    PUSHBUTTON      "Cancel", IDCANCEL, 284, 337, 76, 21
-END
-
-103 DIALOGEX 0, 0, 374, 298
-STYLE DS_SETFONT | DS_CENTER | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Aliases and commands"
-FONT 10, "Segoe UI"
-BEGIN
-    LTEXT    "Aliases    /    Type a shortcut to put a file, folder or app first.", -1, 14, 12, 346, 13
-    LTEXT    "One per line, e.g.   uh = C:\\Apps\\Unity Hub.exe", -1, 14, 29, 346, 13
-    EDITTEXT 171, 14, 45, 346, 66, ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | WS_VSCROLL
-    LTEXT    "Commands    /    Type cmd: and pick a command to run.", -1, 14, 123, 346, 14
-    LTEXT    "Use full paths without quotes. Each | adds a fixed argument.", -1, 14, 140, 346, 13
-    LTEXT    "Example    build = C:\\Tools\\build.ps1 | release", -1, 14, 155, 346, 13
-    EDITTEXT 172, 14, 171, 346, 66, ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | WS_VSCROLL
-    LTEXT    "Only add commands you trust. Needle asks before running them.", -1, 14, 243, 346, 15
-    DEFPUSHBUTTON "OK", IDOK, 202, 266, 76, 21
-    PUSHBUTTON "Cancel", IDCANCEL, 284, 266, 76, 21
 END
 
 104 DIALOGEX 0, 0, 390, 292
@@ -72,8 +21,8 @@ BEGIN
 END
 
 1 VERSIONINFO
- FILEVERSION 0,3,0,0
- PRODUCTVERSION 0,3,0,0
+ FILEVERSION 0,4,0,0
+ PRODUCTVERSION 0,4,0,0
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_APP
 BEGIN
@@ -82,9 +31,9 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "FileDescription", "Needle Search"
-            VALUE "FileVersion", "0.3.0"
+            VALUE "FileVersion", "0.4.0"
             VALUE "ProductName", "Needle"
-            VALUE "ProductVersion", "0.3.0"
+            VALUE "ProductVersion", "0.4.0"
             VALUE "OriginalFilename", "Needle Search.exe"
         END
     END

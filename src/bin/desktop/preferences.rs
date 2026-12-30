@@ -57,6 +57,8 @@ pub struct Preferences {
     pub check_updates: bool,
     pub aliases: String,
     pub commands: String,
+    pub web: Vec<modes::Site>,
+    pub search_keys: [String; 4],
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -70,6 +72,8 @@ impl Default for Preferences {
             check_updates: false,
             aliases: String::new(),
             commands: String::new(),
+            web: modes::defaults(),
+            search_keys: modes::default_keys(),
         }
     }
 }
@@ -83,6 +87,7 @@ impl Preferences {
         };
         let prefs: Self = serde_json::from_slice(&bytes)?;
         ensure!(prefs.shortcut.valid(), "Invalid shortcut in settings.json");
+        modes::validate(&prefs)?;
         Ok(prefs)
     }
     pub fn save(&self, home: &Path) -> Result<()> {

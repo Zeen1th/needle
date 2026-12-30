@@ -379,7 +379,12 @@ pub fn context_menu(hwnd: HWND, favorite: bool) -> u32 {
     }
 }
 
-pub fn filter_menu(hwnd: HWND, raw: &str, header: i32) -> Option<(String, usize)> {
+pub fn filter_menu(
+    hwnd: HWND,
+    raw: &str,
+    header: i32,
+    prefs: &Preferences,
+) -> Option<(String, usize)> {
     let (scope, body) = Scope::split(raw);
     let current = filters::split(body).map(|(f, _)| f.token);
     // Native menus own a copy of each item's label. The return value is the
@@ -399,7 +404,8 @@ pub fn filter_menu(hwnd: HWND, raw: &str, header: i32) -> Option<(String, usize)
             w!("All results"),
         );
         let first_scope = filters::FILTERS.len() + 2;
-        for (i, &(id, prefix, title)) in SCOPES.iter().enumerate() {
+        for (i, &(id, _, title)) in SCOPES.iter().enumerate() {
+            let prefix = modes::key_label(&prefs.search_keys[2 + i]);
             let label = format!("{title}\t{prefix}");
             AppendMenuW(
                 menu,
@@ -410,7 +416,12 @@ pub fn filter_menu(hwnd: HWND, raw: &str, header: i32) -> Option<(String, usize)
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         for (i, f) in filters::FILTERS.iter().enumerate() {
-            let label = format!("{}\t{}", f.label, f.token);
+            let key = if i < 2 {
+                modes::key_label(&prefs.search_keys[i])
+            } else {
+                f.token.to_owned()
+            };
+            let label = format!("{}\t{}", f.label, key);
             AppendMenuW(
                 menu,
                 checked(scope == Scope::All && current == Some(f.token)),
@@ -432,8 +443,8 @@ pub fn filter_menu(hwnd: HWND, raw: &str, header: i32) -> Option<(String, usize)
             return None;
         }
         if choice as usize >= first_scope {
-            let (_, token, _) = SCOPES.get(choice as usize - first_scope)?;
-            let query = format!("{token} {body}");
+            let token = modes::gesture(&prefs.search_keys[choice as usize - first_scope + 2]);
+            let query = format!("{token}{body}");
             return Some((query.clone(), query.encode_utf16().count()));
         }
         let filter = if choice == 1 {
@@ -441,6 +452,14 @@ pub fn filter_menu(hwnd: HWND, raw: &str, header: i32) -> Option<(String, usize)
         } else {
             Some(filters::FILTERS.get(choice as usize - 2)?)
         };
+        if (2..4).contains(&choice) {
+            let query = format!(
+                "{}{}",
+                modes::gesture(&prefs.search_keys[choice as usize - 2]),
+                filters::name_part(body)
+            );
+            return Some((query.clone(), query.encode_utf16().count()));
+        }
         Some(filters::replace(body, filter))
     }
 }

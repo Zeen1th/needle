@@ -4,6 +4,8 @@
 mod calc;
 #[path = "desktop/clipboard.rs"]
 mod clipboard;
+#[path = "desktop/modes.rs"]
+mod modes;
 #[path = "desktop/native.rs"]
 mod native;
 #[path = "desktop/paint.rs"]
@@ -14,6 +16,8 @@ mod preferences;
 mod preview;
 #[path = "desktop/settings.rs"]
 mod settings;
+#[path = "desktop/sheet.rs"]
+mod sheet;
 #[path = "desktop/tools.rs"]
 mod tools;
 #[path = "desktop/updates.rs"]
@@ -256,6 +260,9 @@ fn engine(
 
 #[derive(Default)]
 struct View {
+    mode: Option<modes::Mode>,
+    chip_end: i32,
+    literal: bool,
     tools: Vec<tools::Tool>,
     clips: clipboard::Clips,
     keyboard_selected: bool,
@@ -278,6 +285,88 @@ struct View {
 }
 
 impl View {
+    fn body(&self) -> &str {
+        self.mode
+            .as_ref()
+            .and_then(|m| self.input.strip_prefix(&m.code))
+            .unwrap_or(&self.input)
+    }
+    // The CLI always recognizes a leading !. If the desktop shortcut has
+    // changed or the user dismissed its label, keep that character literal.
+    fn literal_bang(&self) -> bool {
+        self.mode.is_none()
+            && (self.literal || self.prefs.search_keys[0] != "!")
+            && self.input.trim_start().starts_with('!')
+    }
+    fn engine_query(&self) -> std::borrow::Cow<'_, str> {
+        if self.literal_bang() {
+            format!("\"!\"{}", &self.input.trim_start()[1..]).into()
+        } else {
+            self.input.as_str().into()
+        }
+    }
+    fn remove_mode(&mut self, hwnd: HWND) {
+        self.mode = None;
+        self.literal = true;
+        self.pending = true;
+        unsafe {
+            SetFocus(GetDlgItem(hwnd, 1));
+            PostMessageW(hwnd, EDITED, 0, 0);
+        }
+    }
+    fn read_input(&mut self, edit: HWND, canvas: &Canvas) {
+        let raw = read_query(edit);
+        if REPLACED.replace(false) {
+            self.mode = None;
+            self.literal = false;
+        }
+        if raw.is_empty() {
+            self.literal = false;
+        }
+        let mut body = raw.as_str();
+        if self.mode.is_none() && !self.literal {
+            if let Some((mode, rest)) = modes::Mode::start(body, &self.prefs) {
+                self.mode = Some(mode);
+                body = rest;
+            }
+        } else if self.mode.is_some() && self.body().is_empty() {
+            body = body.trim_start();
+        }
+        if body.len() != raw.len() {
+            write_body(edit, body);
+        }
+        let before = self.chip_end;
+        let empty = self.input.is_empty();
+        self.chip_end = self.mode.as_ref().map_or(0, |m| canvas.chip_end(&m.name));
+        self.input = if let Some(m) = &self.mode {
+            format!("{}{body}", m.code)
+        } else {
+            body.into()
+        };
+        if before != self.chip_end || empty != self.input.is_empty() {
+            let left = if self.mode.is_some() {
+                self.chip_end + 12
+            } else {
+                64
+            };
+            let width = if self.input.is_empty() {
+                EMPTY_EDIT_WIDTH
+            } else {
+                W - 59 - left
+            };
+            unsafe {
+                SetWindowPos(
+                    edit,
+                    null_mut(),
+                    canvas.s(left),
+                    canvas.s(16),
+                    canvas.s(width),
+                    canvas.s(26),
+                    SWP_NOACTIVATE | SWP_NOZORDER,
+                );
+            }
+        }
+    }
     fn len(&self) -> usize {
         self.page.hits.len() + self.tools.len()
     }
@@ -368,6 +457,17 @@ impl View {
         if !self.tools.is_empty() {
             return None;
         }
+        if let Some(mode) = &self.mode {
+            if mode.code == "?" {
+                return Some("No matching tool or website.");
+            }
+            if mode.web
+                || self.body().is_empty()
+                    && !matches!(mode.code.as_str(), "clip:" | "fav:" | "recent:")
+            {
+                return None;
+            }
+        }
         if !self.pending && self.page.upgrade {
             return Some("Choose Refresh index once to enable size and date filters.");
         }
@@ -413,7 +513,11 @@ impl View {
     }
     fn completion(&self) -> Option<String> {
         let query = self.input.trim_start();
-        let typed = filters::name_part(Scope::split(query).1);
+        let typed = if self.literal_bang() {
+            query
+        } else {
+            filters::name_part(Scope::split(query).1)
+        };
         if self.pending || typed.is_empty() {
             return None;
         }
@@ -432,7 +536,7 @@ impl View {
         // star a previous result while the user is typing over the home list.
         !self.pending
             && self.status().is_none()
-            && self.input == read_query(unsafe { GetDlgItem(hwnd, 1) })
+            && self.body() == read_query(unsafe { GetDlgItem(hwnd, 1) })
     }
 
     fn toggle_favorite(&mut self, hwnd: HWND) {
@@ -478,7 +582,8 @@ impl View {
             if native::open(hwnd, hit, action) {
                 dismiss(hwnd);
                 if action == Action::Launch && self.prefs.remember {
-                    Arc::make_mut(&mut self.history).record(&self.input, hit);
+                    let query = self.engine_query().into_owned();
+                    Arc::make_mut(&mut self.history).record(&query, hit);
                     self.save_history();
                     if self.input.is_empty() {
                         unsafe {
@@ -553,7 +658,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 SetFocus(GetDlgItem(hwnd, 1));
                 0
             }
-            WM_COMMAND if (wp >> 16) as u32 == EN_CHANGE => {
+            WM_COMMAND if (wp >> 16) as u32 == EN_CHANGE && !NORMALIZING.get() => {
                 PostMessageW(hwnd, EDITED, 0, 0);
                 0
             }
@@ -574,6 +679,18 @@ fn read_query(edit: HWND) -> String {
     }
 }
 
+thread_local! {
+    static NORMALIZING:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};
+    static REPLACED:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};
+}
+fn write_body(edit: HWND, body: &str) {
+    unsafe {
+        NORMALIZING.set(true);
+        SetWindowTextW(edit, wide(body).as_ptr());
+        NORMALIZING.set(false);
+        SendMessageW(edit, EM_SETSEL, body.encode_utf16().count(), -1);
+    }
+}
 fn set_query(hwnd: HWND, value: &str) {
     unsafe {
         let edit = GetDlgItem(hwnd, 1);
@@ -586,9 +703,7 @@ fn dismiss(hwnd: HWND) {
     unsafe {
         ShowWindow(hwnd, SW_HIDE);
         let edit = GetDlgItem(hwnd, 1);
-        if GetWindowTextLengthW(edit) > 0 {
-            SetWindowTextW(edit, w!(""));
-        }
+        SetWindowTextW(edit, w!(""));
     }
 }
 
@@ -776,8 +891,16 @@ fn run() -> Result<()> {
                     if IsWindowVisible(hwnd) == 0 {
                         present(hwnd, &canvas, &view);
                     }
-                    if let Some((query, caret)) = native::filter_menu(hwnd, &view.input, s(HEADER))
-                    {
+                    if let Some((query, caret)) = native::filter_menu(
+                        hwnd,
+                        if view.mode.as_ref().is_some_and(|m| m.web || m.code == "?") {
+                            view.body()
+                        } else {
+                            &view.input
+                        },
+                        s(HEADER),
+                        &view.prefs,
+                    ) {
                         SetWindowTextW(edit, wide(&query).as_ptr());
                         SetFocus(edit);
                         SendMessageW(edit, EM_SETSEL, caret, caret as isize);
@@ -891,24 +1014,7 @@ fn run() -> Result<()> {
                     _ => {}
                 },
                 EDITED => {
-                    let input = read_query(edit);
-                    if input.is_empty() != view.input.is_empty() {
-                        let width = if input.is_empty() {
-                            EMPTY_EDIT_WIDTH
-                        } else {
-                            W - 123
-                        };
-                        SetWindowPos(
-                            edit,
-                            null_mut(),
-                            0,
-                            0,
-                            s(width),
-                            s(26),
-                            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER,
-                        );
-                    }
-                    view.input = input;
+                    view.read_input(edit, &canvas);
                     view.pending = true;
                     view.keyboard_selected = false;
                     view.notice.clear();
@@ -917,8 +1023,18 @@ fn run() -> Result<()> {
                         view.page.hits.clear();
                         view.icons.clear();
                     }
-                    if let Some(rows) = tools::results(&view.input, &view.prefs, &view.clips.items)
-                    {
+                    let blank_scope = view.mode.as_ref().is_some_and(|m| {
+                        !matches!(m.code.as_str(), "fav:" | "recent:" | "?" | "cmd:" | "clip:")
+                            && view.body().is_empty()
+                    });
+                    let local = if blank_scope {
+                        Some(vec![])
+                    } else if view.literal {
+                        None
+                    } else {
+                        tools::results(&view.input, &view.prefs, &view.clips.items)
+                    };
+                    if let Some(rows) = local {
                         view.tools = rows;
                         view.pending = false;
                         view.page.hits.clear();
@@ -933,7 +1049,7 @@ fn run() -> Result<()> {
                         .send(Request {
                             fuzzy: view.prefs.fuzzy,
                             alias: tools::alias(&view.prefs.aliases, &view.input),
-                            term: view.input.clone(),
+                            term: view.engine_query().into_owned(),
                             history: view.history.clone(),
                         })
                         .is_err()
@@ -944,7 +1060,7 @@ fn run() -> Result<()> {
                 COMPLETE => {
                     while let Ok(reply) = pages.try_recv() {
                         match reply {
-                            Ok(page) if page.query == view.input => {
+                            Ok(page) if page.query == view.engine_query() => {
                                 if !page.query.is_empty() {
                                     view.last_elapsed = page.elapsed;
                                 }
@@ -975,6 +1091,17 @@ fn run() -> Result<()> {
                     let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
                     let shift = GetKeyState(VK_SHIFT as i32) < 0;
                     match msg.wParam as u16 {
+                        VK_BACK
+                            if view.mode.is_some()
+                                && SendMessageW(
+                                    edit,
+                                    windows_sys::Win32::UI::Controls::EM_GETSEL,
+                                    0,
+                                    0,
+                                ) == 0 =>
+                        {
+                            view.remove_mode(hwnd)
+                        }
                         VK_ESCAPE => dismiss(hwnd),
                         VK_C if ctrl && GetKeyState(VK_MENU as i32) >= 0 => {
                             let range = SendMessageW(
@@ -1030,8 +1157,13 @@ fn run() -> Result<()> {
                         ),
                         VK_TAB => {
                             if let Some(name) = view.completion() {
-                                SetWindowTextW(edit, wide(&name).as_ptr());
-                                SendMessageW(edit, EM_SETSEL, name.encode_utf16().count(), -1);
+                                let body = view
+                                    .mode
+                                    .as_ref()
+                                    .and_then(|m| name.strip_prefix(&m.code))
+                                    .unwrap_or(&name);
+                                write_body(edit, body);
+                                PostMessageW(hwnd, EDITED, 0, 0);
                             }
                         }
                         VK_A if ctrl => {
@@ -1082,6 +1214,9 @@ fn run() -> Result<()> {
                     let (x, y) = pointer_position(msg.lParam, dpi);
                     if y < HEADER && x > W - 58 {
                         PostMessageW(hwnd, MENU, 0, 0);
+                    } else if y < HEADER && view.mode.is_some() && (56..=view.chip_end).contains(&x)
+                    {
+                        view.remove_mode(hwnd);
                     } else if y < HEADER && x < 60 {
                         PostMessageW(hwnd, CHOOSE_FILTER, 0, 0);
                     } else if let Some(n) = view.row_at((x, y)) {
@@ -1236,6 +1371,18 @@ mod tests {
             .map(|i| (PathBuf::from(format!(r"C:\Root{i}\Path {i}")), true))
             .collect();
         view
+    }
+
+    #[test]
+    fn remapped_folder_shortcut_preserves_bang_in_filenames() {
+        let mut v = results();
+        v.prefs.search_keys[0] = "#".into();
+        v.input = "!Ex".into();
+        v.page.hits[0] = (PathBuf::from(r"C:\Root\!Example.txt"), false);
+        assert_eq!(v.engine_query(), "\"!\"Ex");
+        assert_eq!(v.completion().as_deref(), Some("!Example.txt"));
+        v.mode = modes::Mode::start("#Ex", &v.prefs).map(|(m, _)| m);
+        assert_eq!(v.engine_query(), "!Ex");
     }
 
     #[test]

@@ -151,48 +151,62 @@ fn run(hwnd: HWND, spec: &str) -> bool {
     }
     command.args(parts).spawn().is_ok()
 }
-const WEB: &[(&str, &str, &str)] = &[
-    ("web:", "Google", "https://www.google.com/search?q="),
-    ("ddg:", "DuckDuckGo", "https://duckduckgo.com/?q="),
-    (
-        "yt:",
-        "YouTube",
-        "https://www.youtube.com/results?search_query=",
-    ),
-    ("gh:", "GitHub", "https://github.com/search?q="),
-    (
-        "wiki:",
-        "Wikipedia",
-        "https://en.wikipedia.org/wiki/Special:Search?search=",
-    ),
-];
 pub fn results(raw: &str, prefs: &Preferences, clips: &[String]) -> Option<Vec<Tool>> {
     use Operation::*;
+    if let Some((site, term)) = modes::site(raw.trim_start(), prefs) {
+        let term = term.trim_end();
+        if term.is_empty() {
+            return Some(vec![]);
+        }
+        let url = site.url.replace("{query}", &encode(term));
+        return Some(vec![Tool::new(
+            term,
+            &format!("Search {} in your browser", site.name),
+            "\u{E774}",
+            Web(url),
+        )]);
+    }
     let raw = raw.trim();
     if raw.is_empty() {
         return None;
     }
-    let lower = raw.to_ascii_lowercase();
-    if raw == "?" {
-        return Some(
-            [
-                ("Calculator", "="),
-                ("Unit conversion", "10 km to mi"),
-                ("Clipboard history", "clip: "),
-                ("Saved commands", "cmd: "),
-                ("Web search", "web: "),
-                ("YouTube", "yt: "),
-                ("GitHub", "gh: "),
-                ("Wikipedia", "wiki: "),
-                ("DuckDuckGo", "ddg: "),
-                ("Similar names", "~"),
-                ("Large files", "size:>1gb "),
-                ("Modified today", "modified:today "),
-            ]
-            .into_iter()
-            .map(|(title, prefix)| Tool::new(title, prefix, "\u{E8A7}", Insert(prefix.into())))
-            .collect(),
-        );
+    let lower = raw.to_lowercase();
+    if let Some(filter) = lower.strip_prefix('?') {
+        let filter = filter.trim();
+        let mut out = vec![];
+        let mut entry = |title: &str, detail: &str, icon: &'static str, action: String| {
+            if title.to_lowercase().contains(filter) || detail.to_lowercase().contains(filter) {
+                out.push(Tool::new(title, detail, icon, Insert(action)));
+            }
+        };
+        for (title, prefix, icon) in [
+            ("Calculator", "=", "\u{E8EF}"),
+            ("Unit conversion", "10 km to mi", "\u{E8AB}"),
+            ("Clipboard history", "clip:", "\u{E77F}"),
+            ("Saved commands", "cmd:", "\u{E756}"),
+        ] {
+            entry(title, prefix, icon, prefix.into());
+        }
+        for site in &prefs.web {
+            entry(
+                &format!("Search {}", site.name),
+                &modes::key_label(&site.key),
+                "\u{E774}",
+                modes::gesture(&site.key),
+            );
+        }
+        for (idx, (title, _, icon)) in modes::FILTERS.iter().enumerate() {
+            let k = &prefs.search_keys[idx];
+            entry(title, &modes::key_label(k), icon, modes::gesture(k));
+        }
+        for (title, prefix) in [
+            ("Similar names", "~"),
+            ("Large files", "size:>1gb "),
+            ("Modified today", "modified:today "),
+        ] {
+            entry(title, prefix, "\u{E721}", prefix.into());
+        }
+        return Some(out);
     }
     if let Some(result) = calc::evaluate(raw) {
         return Some(vec![Tool::new(
@@ -244,7 +258,7 @@ pub fn results(raw: &str, prefs: &Preferences, clips: &[String]) -> Option<Vec<T
         if matches.is_empty() {
             return Some(vec![Tool::new(
                 "Set up a command",
-                "Settings   ·   Aliases and commands",
+                "Settings   ·   Commands",
                 "\u{E756}",
                 Settings,
             )]);
@@ -256,31 +270,28 @@ pub fn results(raw: &str, prefs: &Preferences, clips: &[String]) -> Option<Vec<T
                 .collect(),
         );
     }
-    for &(prefix, engine, url) in WEB {
-        if lower.starts_with(prefix) {
-            let term = raw[prefix.len()..].trim();
-            if term.is_empty() {
-                return Some(vec![Tool::new(
-                    &format!("Search {engine}"),
-                    "Type a query, then press Enter to open your browser",
-                    "\u{E774}",
-                    Insert(format!("{prefix} ")),
-                )]);
-            }
-            return Some(vec![Tool::new(
-                term,
-                &format!("Search {engine} in your browser"),
-                "\u{E774}",
-                Web(format!("{url}{}", encode(term))),
-            )]);
-        }
-    }
     None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn custom_sites_work_in_tools_and_use_encoded_terms() {
+        let mut p = Preferences::default();
+        p.web[0] = modes::Site {
+            name: "Docs".into(),
+            key: "d".into(),
+            url: "https://docs.rs/releases/search?query={query}&lang=en".into(),
+        };
+        assert_eq!(
+            results("d foo & bar", &p, &[]).unwrap()[0].value(),
+            "https://docs.rs/releases/search?query=foo%20%26%20bar&lang=en"
+        );
+        assert!(results("d ", &p, &[]).unwrap().is_empty());
+        assert!(results("web:old", &p, &[]).is_none());
+        assert_eq!(results("?docs", &p, &[]).unwrap()[0].value(), "d ");
+    }
     #[test]
     fn web_terms_are_encoded_and_commands_are_fixed() {
         let p = Preferences {

@@ -16,7 +16,11 @@ thread_local! {
 
 pub fn hint(edit: HWND, view: &View) {
     let (scope, body) = Scope::split(&view.input);
-    let text = if view.input.is_empty() {
+    let text = if let Some(mode) = &view.mode
+        && view.body().is_empty()
+    {
+        mode.hint()
+    } else if view.input.is_empty() {
         "Search files and apps   ·   F1 filters   ·   ? tools".to_owned()
     } else if scope != Scope::All && body.is_empty() {
         if scope == Scope::Favorites {
@@ -24,7 +28,8 @@ pub fn hint(edit: HWND, view: &View) {
         } else {
             "  ·  Recent items".to_owned()
         }
-    } else if let Some((filter, rest)) = filters::split(body)
+    } else if !view.literal_bang()
+        && let Some((filter, rest)) = filters::split(body)
         && rest.is_empty()
     {
         if filter.kind == filters::Kind::Extension {
@@ -61,6 +66,9 @@ unsafe extern "system" fn edit_proc(
     _data: usize,
 ) -> LRESULT {
     unsafe {
+        if msg == WM_SETTEXT && !NORMALIZING.get() {
+            REPLACED.set(true);
+        }
         let result = DefSubclassProc(edit, msg, wp, lp);
         if msg != WM_PAINT && msg != WM_PRINTCLIENT {
             return result;
@@ -134,7 +142,7 @@ pub struct Canvas {
     pub dc: HDC,
     bitmap: HBITMAP,
     previous: HGDIOBJ,
-    pub fonts: [HFONT; 6],
+    pub fonts: [HFONT; 10],
     dpi: i32,
 }
 impl Canvas {
@@ -142,11 +150,14 @@ impl Canvas {
         scale(n, self.dpi)
     }
     pub fn new(hwnd: HWND, dpi: i32) -> Self {
+        Self::sized(hwnd, dpi, W, H)
+    }
+    pub fn sized(hwnd: HWND, dpi: i32, width: i32, height: i32) -> Self {
         // SAFETY: every created GDI object is owned until the matching Drop below.
         unsafe {
             let screen = GetDC(hwnd);
             let dc = CreateCompatibleDC(screen);
-            let bitmap = CreateCompatibleBitmap(screen, scale(W, dpi), scale(H, dpi));
+            let bitmap = CreateCompatibleBitmap(screen, scale(width, dpi), scale(height, dpi));
             ReleaseDC(hwnd, screen);
             let previous = SelectObject(dc, bitmap);
             SetBkMode(dc, TRANSPARENT as i32);
@@ -157,9 +168,13 @@ impl Canvas {
                 (18, 400),
                 (19, 400),
                 (16, 400),
+                (25, 600),
+                (14, 400),
+                (18, 600),
+                (15, 500),
             ]
             .map(|(size, weight)| {
-                let face = if size == 19 {
+                let face = if size == 19 || size == 15 {
                     w!("Segoe Fluent Icons")
                 } else {
                     w!("Segoe UI")
@@ -198,7 +213,7 @@ impl Canvas {
             bottom: self.s(b),
         }
     }
-    fn fill(&self, coords: [i32; 4], color: u32) {
+    pub fn fill(&self, coords: [i32; 4], color: u32) {
         let [x, y, r, b] = coords;
         // SAFETY: DC and stock brush are valid for the duration of the draw.
         unsafe {
@@ -206,7 +221,7 @@ impl Canvas {
             FillRect(self.dc, &self.rect(x, y, r, b), GetStockObject(DC_BRUSH));
         }
     }
-    fn text(&self, coords: [i32; 4], content: &str, font: usize, color: u32, flags: u32) {
+    pub fn text(&self, coords: [i32; 4], content: &str, font: usize, color: u32, flags: u32) {
         let [x, y, r, b] = coords;
         let mut rect = self.rect(x, y, r, b);
         let mut buf = wide(content);
@@ -221,13 +236,19 @@ impl Canvas {
                 buf.as_ptr(),
                 len,
                 &mut rect,
-                DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | flags,
+                DT_NOPREFIX
+                    | flags
+                    | if flags & DT_WORDBREAK != 0 {
+                        0
+                    } else {
+                        DT_SINGLELINE | DT_VCENTER
+                    },
             );
             SelectObject(self.dc, prior);
         }
     }
 
-    fn rounded(&self, rect: [i32; 4], radius: i32, color: u32) {
+    pub fn rounded(&self, rect: [i32; 4], radius: i32, color: u32) {
         let [x, y, r, b] = rect;
         unsafe {
             let old = SelectObject(self.dc, GetStockObject(DC_BRUSH));
@@ -247,13 +268,38 @@ impl Canvas {
         }
     }
 
+    pub fn chip_end(&self, title: &str) -> i32 {
+        let mut size = SIZE::default();
+        unsafe {
+            let prior = SelectObject(self.dc, self.fonts[1]);
+            GetTextExtentPoint32W(
+                self.dc,
+                wide(title).as_ptr(),
+                title.encode_utf16().count() as i32,
+                &mut size,
+            );
+            SelectObject(self.dc, prior);
+        }
+        124 + (size.cx * 96 / self.dpi).min(190)
+    }
     pub fn draw(&self, view: &View) {
         let page = &view.page;
         self.fill([0, 0, W, H], LINE);
         self.fill([1, 1, W - 1, view.height() - 1], BG);
         self.text([18, 0, 60, HEADER], "\u{E721}", 4, 0xD1D8E6, DT_CENTER);
         self.text([W - 53, 0, W - 11, HEADER], "\u{E712}", 4, MUTED, DT_CENTER);
-        if view.input.is_empty() {
+        if let Some(mode) = &view.mode {
+            let r = view.chip_end;
+            let (bg, ink) = if LIGHT.get() {
+                (0xDFEEFF, 0x005B91)
+            } else {
+                (0x253D54, 0x86D4FF)
+            };
+            self.rounded([56, 11, r, 45], 16, bg);
+            self.text([61, 10, 90, 45], mode.icon, 4, ink, DT_CENTER);
+            self.text([94, 10, r - 26, 45], &mode.name, 1, ink, DT_END_ELLIPSIS);
+            self.text([r - 27, 9, r - 3, 45], "×", 3, ink, DT_CENTER);
+        } else if view.input.is_empty() {
             self.text(
                 [W - 199, 0, W - 61, HEADER],
                 view.binding.as_deref().unwrap_or("Set shortcut"),

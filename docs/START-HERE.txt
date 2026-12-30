@@ -13,12 +13,19 @@ Open settings with Ctrl+, or the three-dot menu. You can change locations,
 set the shortcut, enable Start with Windows and control history and automatic
 maintenance. Turn startup off before moving or removing the EXE.
 
-Try ! projects for folders, ext:pdf report for PDFs, or F1 for filters.
+Type ! to show the Folders label, then type a name. Click the label or
+press Backspace at the start to remove it and keep the name. Use Settings
+> Search modes to change the shortcuts. Try ext:pdf report or press F1.
 Ctrl+D stars a result. Clear the search box for favorites and recent items.
 
-Type ? for tools. Try =2^10, 10 km to mi, web:rust, ~uinty,
-size:>1gb or modified:today. After upgrading an older index, run
-Refresh index once to enable size and date filters.
+Type ? to find a tool or website. Try web:rust for Google or yt:rust for
+YouTube. Enter opens the search in your browser. In Settings > Web search,
+edit a site or add an HTTPS search URL with {query} for the text. Choose
+a shortcut such as @ or a word followed by Space. Click Done, then Save
+changes. Nothing goes to a website while you type.
+
+Try =2^10, 10 km to mi, ~uinty, size:>1gb or modified:today. If upgrading
+from before v0.3.0, refresh the index once for size and date filters.
 
 Right-click a result for actions. Ctrl+C copies a path when no query text
 is selected. F3 previews a result. Space previews after arrow selection.

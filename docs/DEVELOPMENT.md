@@ -41,7 +41,7 @@ cargo test --release --locked --test personal_desktop opens_a_test_stub -- --ign
 2. [The index builder](../src/index.rs) sorts bounded batches of lowercase names, then merges them. A sorted, NUL-delimited name stream holds each distinct name once. Separate tables associate names with occurrences, original spelling and parents. Offsets are little-endian 32-bit values. Each generation supports less than 4 GiB of raw row records.
 3. [The query engine](../src/search.rs) parses quoted phrases, words, paths and [extension groups](../src/filters.rs). Binary lookup identifies executable stems, exact names and prefixes. Substring scanning covers the rest. It reconstructs paths for candidates and prefers installed executables to common cache copies.
 4. [The watcher](../src/live.rs) reads Windows directory change notifications. It bounds recent changes to 16,384 entries and 5 MiB of path bytes. Overflows set a refresh recommendation. Scans, moves and disconnected drives can leave gaps until a rebuild.
-5. [The desktop](../src/bin/needle-desktop.rs) searches on a worker thread, drops obsolete queued searches and loads nearby icons separately. [Shortcuts](../src/shortcuts.rs) add Desktop and Start menu entries. [History](../src/history.rs) adds matching personal choices even outside the first page. [The Windows interface](../src/bin/desktop/native.rs) owns the hotkey, menus and launch actions. [Settings](../src/bin/desktop/settings.rs) uses a native dialog that exists only while open. [The renderer](../src/bin/desktop/paint.rs) draws the result list.
+5. [The desktop](../src/bin/needle-desktop.rs) searches on a worker thread, drops obsolete queued searches and loads nearby icons separately. [Shortcuts](../src/shortcuts.rs) add Desktop and Start menu entries. [History](../src/history.rs) adds matching personal choices even outside the first page. [The Windows interface](../src/bin/desktop/native.rs) owns the hotkey, menus and launch actions. [Settings](../src/bin/desktop/settings.rs) edits a draft in a native dialog. Its [drawing surface and child controls](../src/bin/desktop/sheet.rs) exist only while the dialog is open. [The renderer](../src/bin/desktop/paint.rs) draws the result list.
 
 ### Files on disk
 
@@ -57,7 +57,7 @@ The data directory defaults to `%LOCALAPPDATA%\NeedleSearch`. See [the CLI guide
 | `rows`, `dirs` | Original records and directory offsets |
 | `scan.json`, `info.json` | Scan report, index format version and root metadata |
 | `updates.json` | Best-effort live changes and missed-event flag |
-| `settings.json` | Desktop shortcut, automatic refresh and launch recording preferences |
+| `settings.json` | Desktop shortcut, search keys, websites, aliases, commands, theme, history and maintenance preferences |
 | `history.json` | Favorites and successful opens, outside the generation |
 
 A rebuild validates a new generation before replacing `CURRENT`. Existing readers can keep their previous mapping while files are retired. The launcher detects a replacement on its next query. The desktop replaces its cancellable directory watchers when the roots or exclusions change. Refreshes require free disk space for both generations and intermediate sorted runs.
@@ -69,6 +69,8 @@ The desktop checks every 30 seconds while running. It waits at least 90 seconds 
 If the watcher reports missed events, the age threshold can be bypassed. After a successful refresh there is a six-hour cooldown for missed-event rescans. A failed automatic attempt waits an hour before retrying. Manual refresh is available at any time unless a build is already running. A separate below-normal-priority process handles the scan and exits when done. Settings can disable automatic maintenance independently of live notifications.
 
 ## Desktop tools
+
+[Search modes](../src/bin/desktop/modes.rs) match a leading gesture and separate the mode label from the native edit field. The launcher reconstructs the standard query for the search worker, history and completion. Website shortcuts expand into HTTPS search templates and open through the Windows shell on activation. The renderer and tools menu read the same definitions. Existing preferences inherit default shortcuts and websites through Serde. No index schema change is required for v0.4.0.
 
 [Tool dispatch](../src/bin/desktop/tools.rs) routes the calculator, web providers, clipboard and named commands outside file history. [Clipboard history](../src/bin/desktop/clipboard.rs) attaches a Windows listener only when enabled. [Preview](../src/bin/desktop/preview.rs) uses GDI+ on demand. The [update helper](../tools/Update.ps1) is embedded in the desktop executable. The confirmation prompt precedes the download. The helper extracts only named binaries, checks the desktop version and keeps rollback copies during replacement.
 
